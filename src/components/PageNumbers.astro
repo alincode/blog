@@ -1,0 +1,56 @@
+---
+import type { Page } from "astro";
+
+type Props = {
+  page: Page;
+};
+
+const { page } = Astro.props;
+const base = `${page.url.current.replace(/\/\d*\/?$/, "")}/`;
+const numbers = Array.from({ length: page.lastPage }, (_, i) => i + 1);
+const hrefOf = (number: number) => (number === 1 ? base : `${base}${number}/`);
+---
+
+{page.lastPage > 1 && (
+  <nav
+    class="mt-8 flex flex-wrap justify-center gap-2"
+    role="navigation"
+    aria-label="Pagination Navigation"
+  >
+    {page.url.prev && (
+      <a
+        href={page.url.prev}
+        class="hover:text-accent px-2"
+        aria-label="上一頁"
+      >
+        ‹
+      </a>
+    )}
+    {numbers.map(number =>
+      number === page.currentPage ? (
+        <span
+          class="bg-accent text-background min-w-8 rounded px-2 text-center"
+          aria-current="page"
+        >
+          {number}
+        </span>
+      ) : (
+        <a
+          href={hrefOf(number)}
+          class="hover:text-accent min-w-8 px-2 text-center"
+        >
+          {number}
+        </a>
+      )
+    )}
+    {page.url.next && (
+      <a
+        href={page.url.next}
+        class="hover:text-accent px-2"
+        aria-label="下一頁"
+      >
+        ›
+      </a>
+    )}
+  </nav>
+)}
