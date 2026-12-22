@@ -7,11 +7,12 @@ import IconSearch from "@/assets/icons/IconSearch.svg";
 import IconMoon from "@/assets/icons/IconMoon.svg";
 import IconX from "@/assets/icons/IconX.svg";
 import LinkButton from "./LinkButton.astro";
+import Socials from "./Socials.astro";
 import { stripBase, stripLocale } from "@/utils/withBase";
 import { useTranslations } from "@/i18n";
 import config from "@/config";
 
-const { site, features } = config;
+const { site, features, socials } = config;
 
 const locale = Astro.currentLocale ?? config.site.lang;
 const t = useTranslations(locale);
@@ -113,6 +114,11 @@ const isActive = (path: string) => {
                 ></span>
               )}
             </LinkButton>
+          </li>
+        )}
+        {socials.length > 0 && (
+          <li class="col-span-1 flex items-center justify-center">
+            <Socials />
           </li>
         )}
         {features.search !== false && (
