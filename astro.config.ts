@@ -24,6 +24,7 @@ import config from "./astro-paper.config";
 
 export default defineConfig({
   site: config.site.url,
+  base: "/blog",
   integrations: [
     mdx(),
     sitemap({
@@ -33,8 +34,8 @@ export default defineConfig({
     inlineTocDeprecation(),
   ],
   i18n: {
-    locales: ["en"],
-    defaultLocale: "en",
+    locales: ["en", "zh-TW"],
+    defaultLocale: "zh-TW",
     routing: {
       prefixDefaultLocale: false,
     },
