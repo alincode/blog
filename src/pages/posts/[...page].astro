@@ -1,16 +1,27 @@
 ---
 import type { GetStaticPaths } from "astro";
 import { getCollection } from "astro:content";
+import { getRelativeLocaleUrl } from "astro:i18n";
+import dayjs from "dayjs";
+import utc from "dayjs/plugin/utc";
+import timezone from "dayjs/plugin/timezone";
 import Layout from "@/layouts/Layout.astro";
 import Header from "@/components/Header.astro";
-import Breadcrumb from "@/components/Breadcrumb.astro";
 import Main from "@/components/Main.astro";
-import Card from "@/components/Card.astro";
 import Footer from "@/components/Footer.astro";
-import Pagination from "@/components/Pagination.astro";
+import PageNumbers from "@/components/PageNumbers.astro";
 import { getSortedPosts } from "@/utils/getSortedPosts";
+import { getPostUrl } from "@/utils/getPostPaths";
+import { getUniqueTags } from "@/utils/getUniqueTags";
+import { slugifyStr } from "@/utils/slugify";
+import { resolveTimezone } from "@/utils/resolveTimezone";
 import { useTranslations } from "@/i18n";
 import config from "@/config";
+
+dayjs.extend(utc);
+dayjs.extend(timezone);
+
+const TOP_TAG_COUNT = 4;
 
 export const getStaticPaths = (async ({ paginate }) => {
   const posts = await getCollection("posts", ({ data }) => !data.draft);
@@ -21,22 +32,77 @@ const { page } = Astro.props;
 
 const locale = Astro.currentLocale ?? config.site.lang;
 const t = useTranslations(locale);
+
+const allPosts = getSortedPosts(
+  await getCollection("posts", ({ data }) => !data.draft)
+);
+
+const topTags = getUniqueTags(allPosts)
+  .map(({ tag, tagName }) => ({
+    tag,
+    tagName,
+    count: allPosts.filter(post =>
+      post.data.tags.some(postTag => slugifyStr(postTag) === tag)
+    ).length,
+  }))
+  .sort((a, b) => b.count - a.count || a.tagName.localeCompare(b.tagName))
+  .slice(0, TOP_TAG_COUNT);
+
+const formatDate = (post: (typeof allPosts)[number]) =>
+  dayjs(post.data.modDatetime ?? post.data.pubDatetime)
+    .tz(resolveTimezone(post.data.timezone ?? config.site.timezone))
+    .format("YYYY-MM-DD");
 ---
 
 <Layout title={`${t.pages.postsTitle} | ${config.site.title}`}>
   <Header />
 
-  <Breadcrumb />
+  <Main>
+    <div class="flex flex-col gap-8 pt-8 md:flex-row">
+      <aside class="md:mt-1.5 md:w-40 md:shrink-0">
+        <ul class="flex flex-wrap gap-2 md:flex-col">
+          <li class="md:w-full">
+            <span
+              class="border-accent bg-accent text-background block rounded border px-3 py-1.5 text-center text-sm font-medium"
+              aria-current="page"
+            >
+              全部 ({allPosts.length})
+            </span>
+          </li>
+          {topTags.map(({ tag, tagName, count }) => (
+            <li class="md:w-full">
+              <a
+                href={getRelativeLocaleUrl(locale, `tags/${tag}/`)}
+                class="border-accent text-accent hover:bg-accent hover:text-background block rounded border px-3 py-1.5 text-center text-sm"
+              >
+                {tagName} ({count})
+              </a>
+            </li>
+          ))}
+        </ul>
+      </aside>
 
-  <Main pageTitle={t.pages.postsTitle} pageDesc={t.pages.postsDesc}>
-    <ul>
-      {page.data.map(data => (
-        <Card {...data} />
-      ))}
-    </ul>
+      <section class="min-w-0 flex-1">
+        <h1 class="sr-only">{t.pages.postsTitle}</h1>
+        <ul>
+          {page.data.map(post => (
+            <li class="flex gap-4 py-2">
+              <time class="text-muted-foreground shrink-0 tabular-nums">
+                {formatDate(post)}
+              </time>
+              <a
+                href={getPostUrl(post.id, post.filePath, locale)}
+                class="text-accent underline underline-offset-4 hover:opacity-80"
+              >
+                {post.data.title}
+              </a>
+            </li>
+          ))}
+        </ul>
+        <PageNumbers {page} />
+      </section>
+    </div>
   </Main>
 
-  <Pagination {page} />
-
-  <Footer noMarginTop={page.lastPage > 1} />
+  <Footer />
 </Layout>
