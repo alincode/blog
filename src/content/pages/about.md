@@ -15,6 +15,8 @@ description: "A-Lin 的技術筆記，也偶爾聊聊職涯與讀書心得。"
 
 寫得輕鬆隨興，希望對你也有一點幫助。
 
+<!--
 ## 聯絡我
 
 - GitHub：[alincode](https://github.com/alincode)
+-->
