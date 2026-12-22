@@ -126,12 +126,6 @@ const homePath = getRelativeLocaleUrl(locale, "");
   <Footer />
 </Layout>
 
-<style is:global>
-  body:has(#main-content[data-layout="index"]) header {
-    max-width: var(--container-5xl);
-  }
-</style>
-
 <script>
   document.addEventListener("astro:page-load", () => {
     const indexLayout = (document.querySelector("#main-content") as HTMLElement)
