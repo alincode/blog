@@ -59,11 +59,11 @@ const formatDate = (post: (typeof allPosts)[number]) =>
 
   <Main>
     <div class="flex flex-col gap-8 pt-8 md:flex-row">
-      <aside class="md:w-48 md:shrink-0">
-        <ul class="flex flex-wrap gap-3 md:flex-col">
+      <aside class="md:w-40 md:shrink-0">
+        <ul class="flex flex-wrap gap-2 md:flex-col">
           <li class="md:w-full">
             <span
-              class="border-accent bg-accent text-background block rounded border px-4 py-3 text-center font-medium"
+              class="border-accent bg-accent text-background block rounded border px-3 py-1.5 text-center text-sm font-medium"
               aria-current="page"
             >
               全部 ({allPosts.length})
@@ -73,7 +73,7 @@ const formatDate = (post: (typeof allPosts)[number]) =>
             <li class="md:w-full">
               <a
                 href={getRelativeLocaleUrl(locale, `tags/${tag}/`)}
-                class="border-accent text-accent hover:bg-accent hover:text-background block rounded border px-4 py-3 text-center"
+                class="border-accent text-accent hover:bg-accent hover:text-background block rounded border px-3 py-1.5 text-center text-sm"
               >
                 {tagName} ({count})
               </a>
