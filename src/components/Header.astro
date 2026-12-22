@@ -1,6 +1,5 @@
 ---
 import { getRelativeLocaleUrl } from "astro:i18n";
-import IconUnderline from "@/assets/icons/IconUnderline.svg";
 import IconMenuDeep from "@/assets/icons/IconMenuDeep.svg";
 import IconArchive from "@/assets/icons/IconArchive.svg";
 import IconSunHigh from "@/assets/icons/IconSunHigh.svg";
@@ -108,10 +107,10 @@ const isActive = (path: string) => {
               <IconArchive class="hidden sm:absolute sm:top-1/2 sm:left-1/2 sm:block sm:size-6 sm:-translate-x-1/2 sm:-translate-y-1/2" />
               <span class="sm:sr-only">{t.nav.archives}</span>
               {isActive("/archives") && (
-                <IconUnderline
+                <span
                   aria-hidden="true"
-                  class="scale-125 max-sm:hidden sm:absolute sm:bottom-0 sm:w-6"
-                />
+                  class="bg-accent h-0.5 sm:absolute sm:bottom-0 sm:w-6 max-sm:hidden"
+                ></span>
               )}
             </LinkButton>
           </li>
@@ -127,10 +126,10 @@ const isActive = (path: string) => {
               <IconSearch class="absolute top-1/2 left-1/2 size-6 -translate-x-1/2 -translate-y-1/2" />
               <span class="sr-only">{t.nav.search}</span>
               {isActive("/search") && (
-                <IconUnderline
+                <span
                   aria-hidden="true"
-                  class="absolute bottom-0 w-6 scale-125 max-sm:inset-s-2"
-                />
+                  class="bg-accent absolute bottom-0 h-0.5 w-6 max-sm:inset-s-2"
+                ></span>
               )}
             </LinkButton>
           </li>
