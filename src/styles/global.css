@@ -1,9 +1,9 @@
 @import "tailwindcss";
+@import "lxgw-wenkai-tc-web/lxgwwenkaitc-regular/result.css";
+@import "lxgw-wenkai-tc-web/lxgwwenkaitc-medium/result.css";
 @import "./theme.css";
 @import "./typography.css";
 @import "rehype-callouts/theme/obsidian";
-
-@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
 @layer base {
   * {
@@ -15,6 +15,15 @@
   button,
   #main-content {
     @apply outline-accent outline-offset-1 focus-visible:no-underline focus-visible:outline-2 focus-visible:outline-dashed;
+  }
+  body {
+    line-height: 1.9;
+  }
+  code,
+  pre {
+    font-family:
+      ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono",
+      monospace;
   }
   button:not(:disabled),
   [role="button"]:not(:disabled) {
