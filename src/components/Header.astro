@@ -117,24 +117,27 @@ const isActive = (path: string) => {
           </li>
         )}
         {socials.length > 0 && (
-          <li class="col-span-1 flex items-center justify-center">
+          <li class="col-span-2 flex items-center justify-center">
             <Socials />
           </li>
         )}
         {features.search !== false && (
-          <li class="col-span-1 flex items-center justify-center">
+          <li class="col-span-2 flex items-center justify-center">
             <LinkButton
               href={getRelativeLocaleUrl(locale, "search")}
-              class:list={["focus-outline relative size-8"]}
+              class:list={[
+                "focus-outline flex size-full justify-center p-3 font-medium sm:relative sm:size-8 sm:p-0",
+                { "active-nav": isActive("/search") },
+              ]}
               title={t.nav.search}
               aria-label={t.nav.search}
             >
-              <IconSearch class="absolute top-1/2 left-1/2 size-6 -translate-x-1/2 -translate-y-1/2" />
-              <span class="sr-only">{t.nav.search}</span>
+              <IconSearch class="hidden sm:absolute sm:top-1/2 sm:left-1/2 sm:block sm:size-6 sm:-translate-x-1/2 sm:-translate-y-1/2" />
+              <span class="sm:sr-only">{t.nav.search}</span>
               {isActive("/search") && (
                 <span
                   aria-hidden="true"
-                  class="bg-accent absolute bottom-0 left-1/2 h-0.5 w-6 -translate-x-1/2"
+                  class="bg-accent h-0.5 max-sm:hidden sm:absolute sm:bottom-0 sm:left-1/2 sm:w-6 sm:-translate-x-1/2"
                 ></span>
               )}
             </LinkButton>
