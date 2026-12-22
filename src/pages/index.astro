@@ -35,7 +35,7 @@ const homePath = getRelativeLocaleUrl(locale, "");
     class="app-layout my-1"
   >
     <section id="hero" class="pt-8 pb-6">
-      <h1 class="my-4 inline-block text-2xl font-bold sm:my-6 sm:text-3xl">
+      <h1 class="my-4 inline-block text-2xl font-bold sm:my-6">
         歡迎來逛逛
       </h1>{" "}
       <a
@@ -112,7 +112,7 @@ const homePath = getRelativeLocaleUrl(locale, "");
               <li>
                 <a
                   href={getRelativeLocaleUrl(locale, `tags/${tag}/`)}
-                  class="border-border hover:border-accent hover:text-accent bg-muted/30 inline-block rounded border px-2 py-0.5 text-sm"
+                  class="border-border hover:border-accent hover:text-accent bg-muted/30 inline-block rounded border px-2 py-0.5 text-base"
                 >
                   {tagName}
                 </a>

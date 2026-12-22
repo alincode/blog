@@ -47,12 +47,12 @@ const date = datetime.format("D MMM, YYYY");
     ]}
   />
   {isModified && (
-    <span class:list={["text-sm", { "sm:text-base": size === "lg" }]}>
+    <span class:list={["text-base"]}>
       {t.post.updatedAt}:
     </span>
   )}
   <time
-    class:list={["text-sm", { "sm:text-base": size === "lg" }]}
+    class:list={["text-base"]}
     datetime={datetime.toISOString()}
   >
     {date}

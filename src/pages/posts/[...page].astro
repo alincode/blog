@@ -63,7 +63,7 @@ const formatDate = (post: (typeof allPosts)[number]) =>
         <ul class="flex flex-wrap gap-2 md:flex-col">
           <li class="md:w-full">
             <span
-              class="border-accent bg-accent text-background block rounded border px-3 py-1.5 text-center text-sm font-medium"
+              class="border-accent bg-accent text-background block rounded border px-3 py-1.5 text-center text-base font-medium"
               aria-current="page"
             >
               全部 ({allPosts.length})
@@ -73,7 +73,7 @@ const formatDate = (post: (typeof allPosts)[number]) =>
             <li class="md:w-full">
               <a
                 href={getRelativeLocaleUrl(locale, `tags/${tag}/`)}
-                class="border-accent text-accent hover:bg-accent hover:text-background block rounded border px-3 py-1.5 text-center text-sm"
+                class="border-accent text-accent hover:bg-accent hover:text-background block rounded border px-3 py-1.5 text-center text-base"
               >
                 {tagName} ({count})
               </a>
