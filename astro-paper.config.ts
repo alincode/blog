@@ -4,7 +4,7 @@ export default defineAstroPaperConfig({
   site: {
     url: "https://alincode.github.io/",
     title: "A-Lin's Blog",
-    description: "A minimal, responsive and SEO-friendly Astro blog theme.",
+    description: "A-Lin 的技術與閱讀筆記：軟體開發、工程實踐與讀書心得。",
     author: "A-Lin",
     profile: "https://github.com/alincode",
     ogImage: "default-og.jpg",
