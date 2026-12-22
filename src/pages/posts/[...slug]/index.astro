@@ -119,7 +119,7 @@ const ogImage = ogImageUrl
   >
     <h1
       style={{ viewTransitionName: toTransitionName(post.id) }}
-      class="text-accent inline-block text-2xl font-bold sm:text-3xl"
+      class="text-accent inline-block text-2xl font-bold"
     >
       {title}
     </h1>
@@ -324,7 +324,7 @@ const ogImage = ogImageUrl
       closeButton.type = "button";
       closeButton.setAttribute("aria-label", "Close image preview");
       closeButton.className =
-        "absolute end-4 top-4 z-1 flex size-11 items-center justify-center rounded bg-black/50 text-3xl leading-none text-white";
+        "absolute end-4 top-4 z-1 flex size-11 items-center justify-center rounded bg-black/50 text-2xl leading-none text-white";
       closeButton.innerHTML = "&#10005;";
       closeButton.addEventListener("click", close);
 

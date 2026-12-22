@@ -56,7 +56,7 @@
     }
 
     figcaption {
-      @apply opacity-75;
+      @apply text-base opacity-75;
     }
 
     table {
