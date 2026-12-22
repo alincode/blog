@@ -4,6 +4,7 @@ import { fontData, experimental_getFontFileURL } from "astro:assets";
 import satori from "satori";
 import sharp from "sharp";
 import { getFontPathByWeight } from "@/utils/getFontPathByWeight";
+import { loadGoogleFont } from "@/utils/loadGoogleFont";
 import { getPostSlug } from "@/utils/getPostPaths";
 import { postFilter } from "@/utils/postFilter";
 import config from "@/config";
@@ -36,14 +37,19 @@ export const GET: APIRoute = async ({ props, url }) => {
     throw new Error("Cannot find the font path.");
   }
 
-  const [regularData, boldData] = await Promise.all([
-    fetch(experimental_getFontFileURL(regularFontPath, url)).then(res =>
-      res.arrayBuffer()
-    ),
-    fetch(experimental_getFontFileURL(boldFontPath, url)).then(res =>
-      res.arrayBuffer()
-    ),
-  ]);
+  const cjkText = `by ${props.data.title}${props.data.author}${config.site.title}`;
+
+  const [regularData, boldData, cjkRegularData, cjkBoldData] =
+    await Promise.all([
+      fetch(experimental_getFontFileURL(regularFontPath, url)).then(res =>
+        res.arrayBuffer()
+      ),
+      fetch(experimental_getFontFileURL(boldFontPath, url)).then(res =>
+        res.arrayBuffer()
+      ),
+      loadGoogleFont("Noto Sans TC", 400, cjkText),
+      loadGoogleFont("Noto Sans TC", 700, cjkText),
+    ]);
 
   const svg = await satori(
     {
@@ -57,6 +63,7 @@ export const GET: APIRoute = async ({ props, url }) => {
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
+          fontFamily: "Google Sans Code, Noto Sans TC",
         },
         children: [
           {
@@ -180,6 +187,18 @@ export const GET: APIRoute = async ({ props, url }) => {
         {
           name: "Google Sans Code",
           data: boldData,
+          weight: 700,
+          style: "normal",
+        },
+        {
+          name: "Noto Sans TC",
+          data: cjkRegularData,
+          weight: 400,
+          style: "normal",
+        },
+        {
+          name: "Noto Sans TC",
+          data: cjkBoldData,
           weight: 700,
           style: "normal",
         },
