@@ -25,7 +25,8 @@ const { Content } = await render(about);
 >
   <Header />
 
-  <Main pageTitle={about.data.title} class="app-prose pt-8">
+  <Main class="app-prose pt-8">
+    <h2 class="mt-0">{about.data.title}</h2>
     <Content />
   </Main>
 
