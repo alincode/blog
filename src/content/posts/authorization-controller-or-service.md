@@ -56,7 +56,7 @@ io.use((socket, next) => {
 
 ## 授權放哪裡
 
-**授權**是確認你能不能做這件事。例如能不能看這筆訂單、能不能取消訂單。失敗回 `403 Forbidden`。
+**授權**是確認你能不能做這件事。例如能不能看這筆訂單、能不能取消訂單。失敗回 `403 Forbidden`。不想讓人知道這筆訂單存在時，可以改回 `404`（[GitHub 對私有資源就是這樣做](https://docs.github.com/en/rest/using-the-rest-api/troubleshooting-the-rest-api)）。
 
 以查訂單詳情為例，本人或客服都能看。但要先查出訂單是誰的才能判斷，這時該在 controller 檢查，還是交給 service？這就是讓人猶豫的地方。
 
@@ -97,7 +97,7 @@ async getOrder(request, response) {
 }
 ```
 
-這樣的優點是符合很多框架的慣例（middleware、guard），早早擋下，service 的方法不用多帶 currentUser，只要打開 controller 就看得到誰能呼叫。缺點是未來多一個地方呼叫，例如後台的 API 或 Socket，就要記得再檢查一次。
+這樣的優點是符合很多框架的慣例（middleware、guard），service 的方法不用多帶 currentUser，只要打開 controller 就看得到誰能呼叫。缺點是未來多一個地方呼叫，例如後台的 API 或 Socket，就要記得再檢查一次。
 
 ## 情境二：有多個地方呼叫
 
@@ -175,7 +175,9 @@ async onGetOrder(socket, { orderId }) {
 }
 ```
 
-優點是規則只有一個地方，不會因為某個呼叫的地方少寫檢查，而被繞過。缺點則是呼叫 `orderService.getOrder` 的時候，每次都要多帶 user 參數。早該被拒絕的請求，要走到 service 才擋下來。
+優點是規則只有一個地方，少了一種漏掉的可能（某個呼叫的地方忘了檢查）。缺點則是呼叫 `orderService.getOrder` 的時候，每次都要多帶 user 參數。
+
+但新增 service 方法時忘了檢查，一樣會漏，所以每個用前端傳來的 ID 查資料的方法都要檢查，這類漏洞是 [OWASP API 安全風險第一名](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/)。列表查詢（例如列出我的訂單）則在查詢條件就過濾 `userId`，不是先查再判斷。
 
 ## 完整可執行範例
 
