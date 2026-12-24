@@ -31,6 +31,14 @@ controller 的責任主要包含：做基本格式檢查、API 權限檢查、�
 呼叫這個 API 的人，有沒有權利做這些行為。例如：
 
 - request header 的 `Authorization`：使用者是否已登入，例如是不是有效的 JWT Token
+
+```http
+GET /api/users/1 HTTP/1.1
+Host: api.example.com
+Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIiwiZXhwIjoxNzY2NTY2ODAwfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c
+```
+
+controller 要檢查的是：有沒有帶 `Authorization` header、格式是不是 `Bearer <token>`、簽章是否正確、是否已過期（`exp`）。沒有帶或驗證失敗，回 `401 Unauthorized`。
 - `GET /api/users/1`：查詢的 profile 是自己的，還是別人的
 - `POST /api/orders/{orderId}/cancel`：雖然訂單是本人的，但不代表本人有權限取消訂單，這可能是只有客服員工才能做的行為
 
@@ -40,7 +48,7 @@ controller 的責任主要包含：做基本格式檢查、API 權限檢查、�
 - 根據情境回傳不同的頁面（`success_view` 或 `fail_view`），或指定 HTTP response code（例如 400、409、500）
 - User table 有非常多欄位，就算 `GET /api/users/1` 成功，response body 也不該回傳 User 的全部欄位，需要過濾掉不必要的資訊（例如密碼雜湊）
 
-```
+```js
 create : async(req,res) => {
   try{
     // 略...
@@ -60,7 +68,7 @@ create : async(req,res) => {
 
 呼叫 service 時，只傳內容物（Object Data 或簡單型別值）。除非牽涉到 session、cookie 或 request header 等特定邏輯，否則不應該把整個 `req` 物件直接傳給 service，這樣會讓測試變得困難，也不利於共用（例如未來從 HTTP 改接 Socket 時）。
 
-```
+```js
 OrderService.create(req); // (X)
 OrderService.create(req.order); // (O)
 ```
@@ -71,7 +79,7 @@ OrderService.create(req.order); // (O)
 
 ### 完整範例：註冊
 
-```
+```ts
 // 1. UserService：負責與使用者資料相關的查詢／建立（或呼叫 DAO）
 class UserService {
   private users = new Set<string>(); // 模擬 DB
@@ -136,7 +144,7 @@ class AuthController {
 
 (e.g. 寄信、訂單計算、與第三方平台溝通…)
 
-```
+```js
 getServiceFee : async(user, order) => {
   let isVip = await UserService.isVip(user);
   if(order.paymentTotalAmount > 1000 || isVip ){
@@ -149,7 +157,7 @@ getServiceFee : async(user, order) => {
 
 ### 複雜的物件生成
 
-```
+```js
 getNewUser : async(...略...) => {
   let newUser = {
     username: newUserParams.username || newUserParams.email,
