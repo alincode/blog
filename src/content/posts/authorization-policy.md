@@ -29,10 +29,11 @@ tags:
 | 簡單、重複兩三處                   | 抽成一個函式     |
 | 條件很多，或同一資源有一堆動作規則 | 整理成 policy 檔 |
 
-重複也是抽出來的理由。例如「誰能取消訂單」很簡單，但取消訂單、批次取消、查詢訂單時回傳的 `canCancel` 都會用到。改的時候漏掉一處，就會出現「按鈕看得到、按下去卻 403」。這時抽成一個函式就夠了：
+重複也是抽出來的理由。例如「誰能取消訂單」（本人或客服）很簡單，但取消訂單、批次取消、查詢訂單時回傳的 `canCancel` 都會用到。改的時候漏掉一處，就會出現「按鈕看得到、按下去卻 403」。這時抽成一個函式就夠了：
 
 ```ts
-const canCancelOrder = (operator: Operator) => operator.role === "staff";
+const canCancelOrder = (operator: Operator, order: Order) =>
+  operator.role === "staff" || order.userId === operator.id;
 ```
 
 ## 多個 policy 怎麼管理
@@ -62,10 +63,12 @@ export const isStaff = (operator: Operator) => operator.role === "staff";
 // order.policy.ts
 import { isStaff, type Operator } from "./types";
 
+const isOwnerOrStaff = (operator: Operator, order: Order) =>
+  isStaff(operator) || order.userId === operator.id;
+
 export const orderPolicy = {
-  view: (operator: Operator, order: Order) =>
-    isStaff(operator) || order.userId === operator.id,
-  cancel: (operator: Operator) => isStaff(operator),
+  view: isOwnerOrStaff,
+  cancel: isOwnerOrStaff,
 };
 ```
 
@@ -93,10 +96,10 @@ service 呼叫：
 ```ts
 // order.service.ts
 async cancel(orderId: string, operator: Operator) {
-  authorize(orderPolicy.cancel(operator)); // 授權：你能不能做
-
   const order = await this.orderDao.findById(orderId);
   if (!order) throw new Error("ORDER_NOT_FOUND");
+
+  authorize(orderPolicy.cancel(operator, order)); // 授權：你能不能做
   if (order.status === "shipped") {
     throw new Error("ORDER_ALREADY_SHIPPED"); // 商業規則：現在能不能做
   }
@@ -106,7 +109,7 @@ async cancel(orderId: string, operator: Operator) {
 
 ## 授權和商業規則要分開
 
-「只有客服能取消訂單」跟**誰**操作有關，是授權，失敗回 `403`。
+「客戶只能取消自己的訂單，客服可以取消任何人的」跟**誰**操作有關，是授權，失敗回 `403`。
 
 「已出貨的訂單不能取消」跟誰操作無關，客服也不能取消，是商業規則，留在 service，通常回 `409`。這種不要放進 policy。
 
@@ -133,10 +136,12 @@ type Order = { id: string; userId: string; status: "paid" | "shipped" };
 const isStaff = (operator: Operator) => operator.role === "staff";
 
 // ---- order.policy.ts ----
+const isOwnerOrStaff = (operator: Operator, order: Order) =>
+  isStaff(operator) || order.userId === operator.id;
+
 const orderPolicy = {
-  view: (operator: Operator, order: Order) =>
-    isStaff(operator) || order.userId === operator.id,
-  cancel: (operator: Operator) => isStaff(operator),
+  view: isOwnerOrStaff,
+  cancel: isOwnerOrStaff,
 };
 
 // ---- user.policy.ts ----
@@ -159,10 +164,10 @@ class OrderService {
   ) {}
 
   async cancel(orderId: string, operator: Operator) {
-    authorize(orderPolicy.cancel(operator));
-
     const order = await this.orderDao.findById(orderId);
     if (!order) throw new Error("ORDER_NOT_FOUND");
+
+    authorize(orderPolicy.cancel(operator, order));
     if (order.status === "shipped") {
       throw new Error("ORDER_ALREADY_SHIPPED");
     }
@@ -180,13 +185,20 @@ const orderDao = {
 };
 const orderService = new OrderService(orderDao);
 const customer: Operator = { id: "1", role: "customer" };
+const stranger: Operator = { id: "9", role: "customer" };
 const staff: Operator = { id: "2", role: "staff" };
 
 describe("授權", () => {
-  it("一般客戶不能取消訂單", async () => {
-    await expect(orderService.cancel("order-1", customer)).rejects.toThrow(
+  it("客戶不能取消別人的訂單", async () => {
+    await expect(orderService.cancel("order-1", stranger)).rejects.toThrow(
       "FORBIDDEN"
     );
+  });
+
+  it("客戶可以取消自己還沒出貨的訂單", async () => {
+    await expect(
+      orderService.cancel("order-1", customer)
+    ).resolves.toMatchObject({ status: "cancelled" });
   });
 
   it("客服可以取消還沒出貨的訂單", async () => {
@@ -196,14 +208,16 @@ describe("授權", () => {
   });
 
   it("別人的訂單和 profile，一般客戶看不到", () => {
-    const stranger: Operator = { id: "9", role: "customer" };
     expect(orderPolicy.view(stranger, orders[0])).toBe(false);
     expect(userPolicy.viewProfile(stranger, "1")).toBe(false);
   });
 });
 
 describe("商業規則", () => {
-  it("已出貨的訂單，客服也不能取消", async () => {
+  it("已出貨的訂單，本人和客服都不能取消", async () => {
+    await expect(orderService.cancel("order-2", customer)).rejects.toThrow(
+      "ORDER_ALREADY_SHIPPED"
+    );
     await expect(orderService.cancel("order-2", staff)).rejects.toThrow(
       "ORDER_ALREADY_SHIPPED"
     );
@@ -220,8 +234,8 @@ describe("商業規則", () => {
 切分本身也有代價。看一個 `cancel` 要跳 service、policy、`authorize` 三個檔案，很容易漏看其中一層的條件，所以測試涵蓋範圍一定要足。特別是「不該通過」的情況：
 
 ```ts
-it("一般客戶不能取消訂單", async () => {
-  const operator = { id: "1", role: "customer" as const };
+it("客戶不能取消別人的訂單", async () => {
+  const operator = { id: "9", role: "customer" as const };
 
   await expect(orderService.cancel("order-1", operator)).rejects.toThrow(
     "FORBIDDEN"
