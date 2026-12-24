@@ -351,6 +351,26 @@ async onSendMessage(socket, { roomId, text }) {
 
 另一種做法是所有授權（包含自己或別人的 profile）都放 service。
 
+以前面的 `GET /api/users/1` 為例，controller 只把「目前使用者」交給 service，不再自己比對 id：
+
+```ts
+// controller
+const profile = await userService.getProfile(req.params.id, {
+  id: req.user.id,
+});
+```
+
+```ts
+// service
+async getProfile(id: string, operator: { id: string }) {
+  if (operator.id !== id) {
+    throw new Error("FORBIDDEN"); // controller 負責轉成 403
+  }
+
+  return this.userDao.findById(id);
+}
+```
+
 - 優點：
   - 規則只有一個地方，不管從 HTTP、Socket 還是排程進來都一致，不會因為少寫某個入口而繞過
   - controller 最單純，只有格式檢查、認證、回應
