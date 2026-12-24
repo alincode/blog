@@ -1,0 +1,141 @@
+---
+title: "授權檢查該放 Controller 還是 Service？"
+pubDatetime: 2026-12-24T20:00:00+08:00
+description: "分清楚認證與授權，再依系統有幾個入口決定授權檢查的位置：只有 HTTP 時放 controller，還有 Socket 或排程時放 service。"
+tags:
+  - "後端"
+  - "軟體架構"
+---
+
+這個主題分成三篇：
+
+1. [Controller 與 Service 的職責](/blog/posts/controller-vs-service/)
+2. 授權檢查該放 Controller 還是 Service？（本篇）
+3. [授權規則變多時，什麼時候該抽成 Policy？](/blog/posts/authorization-policy/)
+
+## 先分清楚認證和授權
+
+- **認證**：你是誰。例如 JWT Token 是否有效。失敗回 `401 Unauthorized`。
+- **授權**：你能不能做這件事。例如能不能看這份 profile、能不能取消訂單。失敗回 `403 Forbidden`。
+
+認證跟傳輸協定綁在一起（token 放哪裡、什麼時候驗、失敗怎麼回），所以一律在入口做。會讓人猶豫的是授權放哪裡。
+
+授權常見的例子有兩種：
+
+- **API 存取檢查**：這個 API 能被誰呼叫。例如 `GET /api/users/1` 只能查自己的 profile。
+- **業務授權**：這個人能不能做這項業務動作。例如只有客服員工才能取消訂單。
+
+我的判斷方式是先看：**這個系統有幾個入口？**
+
+## 情境一：只有一個 HTTP 入口
+
+授權放在 controller（或 middleware）就夠了。
+
+```ts
+// GET /api/users/:id
+async getUser(req, res) {
+  if (req.user.id !== req.params.id) {
+    return res.status(403).json({ message: "Forbidden" });
+  }
+
+  const user = await this.userService.getById(req.params.id);
+  if (!user) return res.status(404).json({ message: "User not found" });
+
+  const { id, email, username } = user;
+  return res.status(200).json({ data: { id, email, username } });
+}
+
+// POST /api/orders/:orderId/cancel
+async cancelOrder(req, res) {
+  if (req.user.role !== "staff") {
+    return res.status(403).json({ message: "Forbidden" });
+  }
+
+  await this.orderService.cancel(req.params.orderId);
+  return res.status(204).end();
+}
+```
+
+- 優點：
+  - 符合很多框架的慣例（middleware、guard）
+  - 早早擋下，service 的方法不用多帶「目前使用者」
+  - 打開 controller 就看得到誰能呼叫
+- 缺點：
+  - 之後多一個入口，就要記得再檢查一次，忘了就等於沒有保護
+
+## 情境二：有多個入口
+
+除了 HTTP，還有 Socket、排程等入口時，授權放在 service，規則只寫一次。
+
+以聊天室送訊息為例，兩個入口各自認證：
+
+```ts
+// HTTP：每次請求都驗證 token
+function authenticate(req, res, next) {
+  try {
+    const token = req.headers.authorization?.replace("Bearer ", "");
+    req.user = verifyToken(token);
+    next();
+  } catch {
+    res.status(401).end();
+  }
+}
+
+// Socket：連線時驗證一次，之後沿用
+io.use((socket, next) => {
+  try {
+    const user = verifyToken(socket.handshake.auth.token);
+    socket.data.userId = user.id;
+    next();
+  } catch {
+    next(new Error("UNAUTHORIZED"));
+  }
+});
+```
+
+授權則由 service 共用：
+
+```ts
+// chatService
+async sendMessage(roomId: string, userId: string, text: string) {
+  const isMember = await this.roomDao.isMember(roomId, userId);
+  if (!isMember) throw new Error("FORBIDDEN");
+  // 存訊息、廣播給房間
+}
+```
+
+```ts
+// HTTP controller
+await chatService.sendMessage(req.params.roomId, req.user.id, req.body.text);
+
+// Socket gateway
+await chatService.sendMessage(roomId, socket.data.userId, text);
+```
+
+- 優點：
+  - 規則只有一個地方，不會因為少寫某個入口而被繞過
+  - 可以直接對 service 做單元測試
+- 缺點：
+  - service 的方法要多帶「目前使用者」
+  - 被拒絕的請求要走到 service 才擋下來
+
+controller 仍然可以先做粗略的角色檢查，但不能只靠它。
+
+另外要注意，Socket 只在連線時驗證的話，token 過期後連線仍然有效，需要另外處理，例如到期就斷線。
+
+## 補充：另一種常見的切法
+
+很多框架是用「判斷時需不需要知道是哪一筆資料」來切：
+
+- **粗粒度**：這個角色能不能呼叫這支 API，在入口擋。
+- **細粒度**：這個人能不能動這一筆資料，靠近資料的地方擋。
+
+可以參考 [Spring Security 對 request 層與 method 層的比較](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html)。
+
+另外，比對 token 裡的 id 和 URL 的 id，只適用於最簡單的情況。例如訂單的 URL 是 `/api/orders/123`，就得查出訂單是誰的才能判斷，可以參考 [OWASP 對物件層級授權的說明](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/)。
+
+## 結論
+
+只有 HTTP 就放 controller，有多個入口就放 service。沒有絕對的對錯，重點是團隊要有一致的約定。
+
+當同一條規則開始重複出現，下一個問題就是[規則該寫在哪](/blog/posts/authorization-policy/)。
