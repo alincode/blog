@@ -35,6 +35,41 @@ controller 的責任主要包含：做基本格式檢查、認證、決定 HTTP 
 
 格式檢查跟入口有關，email 從 Socket 進來一樣要檢查。有多個入口時，可以把格式規則抽成共用的 schema，各入口自己呼叫。
 
+以下用 [Zod](https://zod.dev/) 示範，HTTP 和 Socket 共用同一份 `registerSchema`（為了聚焦格式檢查，這裡省略接 Error）：
+
+```ts
+import { z } from "zod";
+
+// 格式規則只寫一次
+const registerSchema = z.object({
+  email: z.string().includes("@"),
+  password: z.string().min(8),
+});
+const INVALID_FORMAT = "Invalid email or password format";
+
+// HTTP controller
+async register(request: any, response: any) {
+  const result = registerSchema.safeParse(request.body);
+  if (!result.success) {
+    return response.status(400).json({ message: INVALID_FORMAT });
+  }
+
+  const { email, password } = result.data;
+  const created = await this.authService.register(email, password);
+  return response.status(201).json({ data: created });
+}
+
+// Socket gateway
+async onRegister(socket: any, payload: unknown) {
+  const result = registerSchema.safeParse(payload);
+  if (!result.success) return socket.emit("error", INVALID_FORMAT);
+
+  const { email, password } = result.data;
+  const created = await this.authService.register(email, password);
+  socket.emit("registered", created);
+}
+```
+
 ### API 認證檢查
 
 確認呼叫這個 API 的人是誰，也就是使用者是否已登入，例如是不是有效的 JWT Token。token 放在 request header 的 `Authorization`：
@@ -306,6 +341,7 @@ HTTP 只是其中一種傳輸協定。不把 request 傳給 service，那改接 
 ```bash
 npm init -y
 npm pkg set type=module
+npm install zod
 npm install -D vitest
 npx vitest run
 ```
@@ -315,6 +351,7 @@ npx vitest run
 
 ```ts
 import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
 // ---- 假的資料庫與外部函式（實際專案換成你的 ORM 和雜湊套件） ----
 type NewUserParams = {
@@ -443,6 +480,42 @@ class AuthController {
   }
 }
 
+// ---- 多個入口共用格式規則 ----
+// 格式規則只寫一次
+const registerSchema = z.object({
+  email: z.string().includes("@"),
+  password: z.string().min(8),
+});
+const INVALID_FORMAT = "Invalid email or password format";
+
+class SchemaAuthController {
+  constructor(private readonly authService: AuthService) {}
+
+  async register(request: any, response: any) {
+    const result = registerSchema.safeParse(request.body);
+    if (!result.success) {
+      return response.status(400).json({ message: INVALID_FORMAT });
+    }
+
+    const { email, password } = result.data;
+    const created = await this.authService.register(email, password);
+    return response.status(201).json({ data: created });
+  }
+}
+
+class AuthGateway {
+  constructor(private readonly authService: AuthService) {}
+
+  async onRegister(socket: any, payload: unknown) {
+    const result = registerSchema.safeParse(payload);
+    if (!result.success) return socket.emit("error", INVALID_FORMAT);
+
+    const { email, password } = result.data;
+    const created = await this.authService.register(email, password);
+    socket.emit("registered", created);
+  }
+}
+
 // ---- 測試 ----
 const createMockResponse = () => {
   const response: any = {};
@@ -493,6 +566,48 @@ describe("AuthController.register", () => {
     const second = createMockResponse();
     await controller.register(request, second);
     expect(second.status).toHaveBeenCalledWith(409);
+  });
+});
+
+describe("共用 registerSchema", () => {
+  const invalid = { email: "not-an-email", password: "12345678" };
+
+  it("HTTP 格式錯誤時回 400", async () => {
+    const authService = { register: vi.fn() };
+    const controller = new SchemaAuthController(authService as any);
+    const response = createMockResponse();
+
+    await controller.register({ body: invalid }, response);
+
+    expect(response.status).toHaveBeenCalledWith(400);
+    expect(authService.register).not.toHaveBeenCalled();
+  });
+
+  it("Socket 格式錯誤時送出 error", async () => {
+    const authService = { register: vi.fn() };
+    const gateway = new AuthGateway(authService as any);
+    const socket = { emit: vi.fn() };
+
+    await gateway.onRegister(socket, invalid);
+
+    expect(socket.emit).toHaveBeenCalledWith("error", INVALID_FORMAT);
+    expect(authService.register).not.toHaveBeenCalled();
+  });
+
+  it("格式正確時兩個入口都呼叫 service", async () => {
+    const authService = { register: vi.fn().mockResolvedValue({ id: "1" }) };
+    const valid = { email: "b@example.com", password: "12345678" };
+
+    await new SchemaAuthController(authService as any).register(
+      { body: valid },
+      createMockResponse()
+    );
+    await new AuthGateway(authService as any).onRegister(
+      { emit: vi.fn() },
+      valid
+    );
+
+    expect(authService.register).toHaveBeenCalledTimes(2);
   });
 });
 ```
