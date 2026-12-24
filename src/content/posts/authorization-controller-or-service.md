@@ -44,7 +44,7 @@ function authenticate(request, response, next) {
 io.use((socket, next) => {
   try {
     const user = verifyToken(socket.handshake.auth.token);
-    socket.data.userId = user.id;
+    socket.data.user = user;
     next();
   } catch {
     next(new Error("UNAUTHORIZED"));
@@ -70,14 +70,19 @@ io.use((socket, next) => {
 const canViewOrder = user.role === "staff" || order.userId === user.id;
 ```
 
-兩種寫法比較一下。
+同一個功能有 HTTP 和 Socket 兩個入口，兩種寫法比較一下。
 
 ### 寫在 controller
 
-controller 自己判斷，service 只負責執行：
+service 只負責查資料，兩個入口各自判斷：
 
 ```ts
-// GET /api/orders/:orderId
+// orderService
+async getById(orderId: string) {
+  return this.orderDao.findById(orderId);
+}
+
+// 入口一：HTTP controller，GET /api/orders/:orderId
 async getOrder(request, response) {
   const order = await this.orderService.getById(request.params.orderId);
   if (!order) return response.status(404).json({ message: "Order not found" });
@@ -89,17 +94,28 @@ async getOrder(request, response) {
 
   return response.status(200).json({ data: order });
 }
+
+// 入口二：Socket gateway，socket.emit("getOrder", { orderId })
+async onGetOrder(socket, { orderId }) {
+  const order = await this.orderService.getById(orderId);
+  if (!order) return socket.emit("error", "Order not found");
+
+  // 同一條規則，又寫了一次
+  const isOwner = order.userId === socket.data.user.id;
+  if (socket.data.user.role !== "staff" && !isOwner) {
+    return socket.emit("error", "Forbidden");
+  }
+
+  socket.emit("order", order);
+}
 ```
 
 ### 交給 service
 
-controller 只把目前使用者傳進去，規則在 service 裡判斷：
+規則寫在 service，兩個入口只傳入目前使用者，再轉換回應：
 
 ```ts
-// controller
-const order = await this.orderService.getOrder(orderId, request.user);
-
-// orderService
+// orderService：規則只寫一次
 async getOrder(orderId: string, currentUser: User) {
   const order = await this.orderDao.findById(orderId);
   if (!order) throw new Error("ORDER_NOT_FOUND");
@@ -108,13 +124,42 @@ async getOrder(orderId: string, currentUser: User) {
   if (currentUser.role !== "staff" && !isOwner) throw new Error("FORBIDDEN");
   return order;
 }
+
+// 入口一：HTTP controller，GET /api/orders/:orderId
+async getOrder(request, response) {
+  try {
+    const order = await this.orderService.getOrder(
+      request.params.orderId,
+      request.user
+    );
+    return response.status(200).json({ data: order });
+  } catch (error) {
+    if (error.message === "ORDER_NOT_FOUND") {
+      return response.status(404).json({ message: "Order not found" });
+    }
+    if (error.message === "FORBIDDEN") {
+      return response.status(403).json({ message: "Forbidden" });
+    }
+    return response.status(500).json({ message: "Internal server error" });
+  }
+}
+
+// 入口二：Socket gateway
+async onGetOrder(socket, { orderId }) {
+  try {
+    const order = await this.orderService.getOrder(orderId, socket.data.user);
+    socket.emit("order", order);
+  } catch (error) {
+    socket.emit("error", error.message);
+  }
+}
 ```
 
 我的判斷方式是先看：**這個系統有幾個入口？**
 
 ## 情境一：只有一個 HTTP 入口
 
-授權放在 controller（或 middleware）就夠了，寫法就是上面的[寫在 controller](#寫在-controller)。
+授權放在 controller（或 middleware）就夠了，寫法就是上面[寫在 controller](#寫在-controller) 的 HTTP 入口。
 
 這樣的優點是符合很多框架的慣例（middleware、guard），早早擋下，service 的方法不用多帶 currentUser，只要打開 controller 就看得到誰能呼叫。缺點是未來多增加一個入口，例如 Socket 等，就要記得再檢查一次。
 
@@ -142,7 +187,7 @@ await chatService.sendMessage(
 );
 
 // Socket gateway
-await chatService.sendMessage(roomId, socket.data.userId, text);
+await chatService.sendMessage(roomId, socket.data.user.id, text);
 ```
 
 - 優點：
@@ -196,15 +241,20 @@ function verifyToken(token?: string) {
   return user;
 }
 
-// ---- 情境一：只有 HTTP，授權放 controller ----
+// ---- 寫在 controller：兩個入口各自判斷 ----
 type Order = { id: string; userId: string };
+type FindById = (id: string) => Promise<Order | undefined>;
+
+class OrderService {
+  constructor(private readonly orderDao: { findById: FindById }) {}
+
+  async getById(orderId: string) {
+    return this.orderDao.findById(orderId);
+  }
+}
 
 class OrderController {
-  constructor(
-    private readonly orderService: {
-      getById(id: string): Promise<Order | undefined>;
-    }
-  ) {}
+  constructor(private readonly orderService: OrderService) {}
 
   async getOrder(request: any, response: any) {
     const order = await this.orderService.getById(request.params.orderId);
@@ -221,13 +271,25 @@ class OrderController {
   }
 }
 
-// ---- 同樣的規則，改放在 service ----
-class OrderServiceWithAuth {
-  constructor(
-    private readonly orderDao: {
-      findById(id: string): Promise<Order | undefined>;
+class OrderGateway {
+  constructor(private readonly orderService: OrderService) {}
+
+  async onGetOrder(socket: any, { orderId }: { orderId: string }) {
+    const order = await this.orderService.getById(orderId);
+    if (!order) return socket.emit("error", "Order not found");
+
+    const isOwner = order.userId === socket.data.user.id;
+    if (socket.data.user.role !== "staff" && !isOwner) {
+      return socket.emit("error", "Forbidden");
     }
-  ) {}
+
+    socket.emit("order", order);
+  }
+}
+
+// ---- 交給 service：規則只寫一次 ----
+class OrderServiceWithAuth {
+  constructor(private readonly orderDao: { findById: FindById }) {}
 
   async getOrder(orderId: string, currentUser: User) {
     const order = await this.orderDao.findById(orderId);
@@ -236,6 +298,41 @@ class OrderServiceWithAuth {
     const isOwner = order.userId === currentUser.id;
     if (currentUser.role !== "staff" && !isOwner) throw new Error("FORBIDDEN");
     return order;
+  }
+}
+
+class ThinOrderController {
+  constructor(private readonly orderService: OrderServiceWithAuth) {}
+
+  async getOrder(request: any, response: any) {
+    try {
+      const order = await this.orderService.getOrder(
+        request.params.orderId,
+        request.user
+      );
+      return response.status(200).json({ data: order });
+    } catch (error: any) {
+      if (error.message === "ORDER_NOT_FOUND") {
+        return response.status(404).json({ message: "Order not found" });
+      }
+      if (error.message === "FORBIDDEN") {
+        return response.status(403).json({ message: "Forbidden" });
+      }
+      return response.status(500).json({ message: "Internal server error" });
+    }
+  }
+}
+
+class ThinOrderGateway {
+  constructor(private readonly orderService: OrderServiceWithAuth) {}
+
+  async onGetOrder(socket: any, { orderId }: { orderId: string }) {
+    try {
+      const order = await this.orderService.getOrder(orderId, socket.data.user);
+      socket.emit("order", order);
+    } catch (error: any) {
+      socket.emit("error", error.message);
+    }
   }
 }
 
@@ -253,7 +350,7 @@ function authenticate(request: any, response: any, next: () => void) {
 function authenticateSocket(socket: any, next: (error?: Error) => void) {
   try {
     const user = verifyToken(socket.handshake.auth.token);
-    socket.data.userId = user.id;
+    socket.data.user = user;
     next();
   } catch {
     next(new Error("UNAUTHORIZED"));
@@ -287,38 +384,43 @@ const orders: Order[] = [
   { id: "a", userId: "1" },
   { id: "b", userId: "9" },
 ];
-const findById = async (id: string) => orders.find(order => order.id === id);
+const dao = { findById: async (id: string) => orders.find(o => o.id === id) };
+const createSocket = (user: User) => ({ data: { user }, emit: vi.fn() });
 
-describe("情境一：授權放 controller", () => {
-  const call = (user: User, orderId = "a") => ({ user, params: { orderId } });
+describe.each([
+  {
+    name: "寫在 controller",
+    controller: new OrderController(new OrderService(dao)),
+    gateway: new OrderGateway(new OrderService(dao)),
+    forbidden: "Forbidden",
+  },
+  {
+    name: "交給 service",
+    controller: new ThinOrderController(new OrderServiceWithAuth(dao)),
+    gateway: new ThinOrderGateway(new OrderServiceWithAuth(dao)),
+    forbidden: "FORBIDDEN",
+  },
+])("$name：本人或客服可以查訂單", ({ controller, gateway, forbidden }) => {
+  it("HTTP 入口", async () => {
+    const call = (user: User) => ({ user, params: { orderId: "b" } });
 
-  it("本人或客服可以查訂單詳情", async () => {
-    const controller = new OrderController({ getById: findById });
-
-    const own = createMockResponse();
-    await controller.getOrder(call(tokens["may-token"], "a"), own);
-    expect(own.status).toHaveBeenCalledWith(200);
-
-    const others = createMockResponse();
-    await controller.getOrder(call(tokens["may-token"], "b"), others);
-    expect(others.status).toHaveBeenCalledWith(403);
+    const customer = createMockResponse();
+    await controller.getOrder(call(tokens["may-token"]), customer);
+    expect(customer.status).toHaveBeenCalledWith(403);
 
     const staff = createMockResponse();
-    await controller.getOrder(call(tokens["staff-token"], "b"), staff);
+    await controller.getOrder(call(tokens["staff-token"]), staff);
     expect(staff.status).toHaveBeenCalledWith(200);
   });
-});
 
-describe("授權放 service", () => {
-  const orderService = new OrderServiceWithAuth({ findById });
+  it("Socket 入口", async () => {
+    const customer = createSocket(tokens["may-token"]);
+    await gateway.onGetOrder(customer, { orderId: "b" });
+    expect(customer.emit).toHaveBeenCalledWith("error", forbidden);
 
-  it("本人或客服可以查訂單詳情", async () => {
-    await expect(
-      orderService.getOrder("b", tokens["may-token"])
-    ).rejects.toThrow("FORBIDDEN");
-    await expect(
-      orderService.getOrder("b", tokens["staff-token"])
-    ).resolves.toMatchObject({ id: "b" });
+    const owner = createSocket(tokens["may-token"]);
+    await gateway.onGetOrder(owner, { orderId: "a" });
+    expect(owner.emit).toHaveBeenCalledWith("order", orders[0]);
   });
 });
 
@@ -348,7 +450,7 @@ describe("情境二：兩個入口共用 service 的授權", () => {
     };
     authenticateSocket(socket, vi.fn());
     await expect(
-      chatService.sendMessage("room", socket.data.userId, "hi")
+      chatService.sendMessage("room", socket.data.user.id, "hi")
     ).rejects.toThrow("FORBIDDEN");
   });
 });
