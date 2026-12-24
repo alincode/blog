@@ -12,6 +12,8 @@ tags:
 2. 授權檢查該放 Controller 還是 Service？（本篇）
 3. [授權規則變多時，什麼時候該抽成 Policy？](/blog/posts/authorization-policy/)
 
+我們常常會搞混「認證」和「授權」兩者，所以我們先分開來講。
+
 ## 認證怎麼做
 
 **認證**是確認你是誰。例如 JWT Token 是否有效。失敗回 `401 Unauthorized`。
