@@ -61,16 +61,16 @@ io.use((socket, next) => {
 那真的會讓人猶豫的常見的例子，則是：
 
 - **API 存取檢查**：這個 API 能被誰呼叫。例如 `GET /api/orders`（所有訂單列表）只有客服能呼叫。
-- **業務授權**：這個人能不能做這項業務動作。例如客戶只能查自己的訂單，但客服可以查任何人的訂單。
+- **業務授權**：這個人能不能做這項業務動作。例如只有客服可以取消訂單。
 
-第一個看角色就能判斷，第二個要先查出訂單是誰的，那該在 controller 檢查，還是交給 service 檢查？這就是讓人猶豫的地方。
+兩個都是看角色，一個管的是能不能呼叫這支 API，一個管的是能不能做這項業務動作，那該在 controller 檢查，還是交給 service 檢查？這就是讓人猶豫的地方。
 
 ```ts
-// API 存取檢查：看角色就能判斷
+// API 存取檢查：能不能呼叫 GET /api/orders
 const canListOrders = user.role === "staff";
 
-// 業務授權：要先查出訂單是誰的
-const canViewOrder = user.role === "staff" || order.userId === user.id;
+// 業務授權：能不能取消訂單
+const canCancelOrder = user.role === "staff";
 ```
 
 這兩個例子，兩種寫法比較一下。
@@ -90,17 +90,14 @@ async listOrders(request, response) {
   return response.status(200).json({ data: orders });
 }
 
-// GET /api/orders/:orderId
-async getOrder(request, response) {
-  const order = await this.orderService.getById(request.params.orderId);
-  if (!order) return response.status(404).json({ message: "Order not found" });
-
-  const isOwner = order.userId === request.user.id;
-  if (request.user.role !== "staff" && !isOwner) {
+// POST /api/orders/:orderId/cancel
+async cancelOrder(request, response) {
+  if (request.user.role !== "staff") {
     return response.status(403).json({ message: "Forbidden" });
   }
 
-  return response.status(200).json({ data: order });
+  await this.orderService.cancel(request.params.orderId);
+  return response.status(204).end();
 }
 ```
 
@@ -111,7 +108,7 @@ controller 只把目前使用者傳進去，規則在 service 裡判斷：
 ```ts
 // controller
 const orders = await this.orderService.listOrders(request.user);
-const order = await this.orderService.getOrder(orderId, request.user);
+await this.orderService.cancelOrder(orderId, request.user);
 
 // orderService
 async listOrders(currentUser: User) {
@@ -119,13 +116,9 @@ async listOrders(currentUser: User) {
   return this.orderDao.findAll();
 }
 
-async getOrder(orderId: string, currentUser: User) {
-  const order = await this.orderDao.findById(orderId);
-  if (!order) throw new Error("ORDER_NOT_FOUND");
-
-  const isOwner = order.userId === currentUser.id;
-  if (currentUser.role !== "staff" && !isOwner) throw new Error("FORBIDDEN");
-  return order;
+async cancelOrder(orderId: string, currentUser: User) {
+  if (currentUser.role !== "staff") throw new Error("FORBIDDEN");
+  await this.orderDao.cancel(orderId);
 }
 ```
 
@@ -184,7 +177,7 @@ controller 仍然可以先做粗略的角色檢查，但不能只靠它。
 
 可以參考 [Spring Security 對 request 層與 method 層的比較](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html)。
 
-另外，只比對 token 裡的 id 和 URL 的 id 是不夠的。像訂單這種例子，URL 上只有訂單編號，得查出訂單是誰的才能判斷，可以參考 [OWASP 對物件層級授權的說明](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/)。
+另外，只比對 token 裡的 id 和 URL 的 id 是不夠的。像「客戶只能查自己的訂單」這種情況，URL 上只有訂單編號，得查出訂單是誰的才能判斷，可以參考 [OWASP 對物件層級授權的說明](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/)。
 
 ## 完整可執行範例
 
@@ -216,13 +209,11 @@ function verifyToken(token?: string) {
 }
 
 // ---- 情境一：只有 HTTP，授權放 controller ----
-type Order = { id: string; userId: string };
-
 class OrderController {
   constructor(
     private readonly orderService: {
-      list(): Promise<Order[]>;
-      getById(id: string): Promise<Order | undefined>;
+      list(): Promise<string[]>;
+      cancel(orderId: string): Promise<void>;
     }
   ) {}
 
@@ -235,18 +226,13 @@ class OrderController {
     return response.status(200).json({ data: orders });
   }
 
-  async getOrder(request: any, response: any) {
-    const order = await this.orderService.getById(request.params.orderId);
-    if (!order) {
-      return response.status(404).json({ message: "Order not found" });
-    }
-
-    const isOwner = order.userId === request.user.id;
-    if (request.user.role !== "staff" && !isOwner) {
+  async cancelOrder(request: any, response: any) {
+    if (request.user.role !== "staff") {
       return response.status(403).json({ message: "Forbidden" });
     }
 
-    return response.status(200).json({ data: order });
+    await this.orderService.cancel(request.params.orderId);
+    return response.status(204).end();
   }
 }
 
@@ -254,8 +240,8 @@ class OrderController {
 class OrderServiceWithAuth {
   constructor(
     private readonly orderDao: {
-      findAll(): Promise<Order[]>;
-      findById(id: string): Promise<Order | undefined>;
+      findAll(): Promise<string[]>;
+      cancel(orderId: string): Promise<void>;
     }
   ) {}
 
@@ -264,13 +250,9 @@ class OrderServiceWithAuth {
     return this.orderDao.findAll();
   }
 
-  async getOrder(orderId: string, currentUser: User) {
-    const order = await this.orderDao.findById(orderId);
-    if (!order) throw new Error("ORDER_NOT_FOUND");
-
-    const isOwner = order.userId === currentUser.id;
-    if (currentUser.role !== "staff" && !isOwner) throw new Error("FORBIDDEN");
-    return order;
+  async cancelOrder(orderId: string, currentUser: User) {
+    if (currentUser.role !== "staff") throw new Error("FORBIDDEN");
+    await this.orderDao.cancel(orderId);
   }
 }
 
@@ -318,20 +300,17 @@ const createMockResponse = () => {
   return response;
 };
 
-const orders: Order[] = [
-  { id: "a", userId: "1" },
-  { id: "b", userId: "9" },
-];
-const findById = async (id: string) => orders.find(order => order.id === id);
+const createOrders = () => ({
+  list: async () => ["a", "b"],
+  cancel: vi.fn(async (_orderId: string) => {}),
+});
 
 describe("情境一：授權放 controller", () => {
-  const controller = new OrderController({
-    list: async () => orders,
-    getById: findById,
-  });
-  const call = (user: User, orderId = "") => ({ user, params: { orderId } });
+  const call = (user: User) => ({ user, params: { orderId: "a" } });
 
   it("只有客服能列出所有訂單", async () => {
+    const controller = new OrderController(createOrders());
+
     const customer = createMockResponse();
     await controller.listOrders(call(tokens["may-token"]), customer);
     expect(customer.status).toHaveBeenCalledWith(403);
@@ -341,26 +320,26 @@ describe("情境一：授權放 controller", () => {
     expect(staff.status).toHaveBeenCalledWith(200);
   });
 
-  it("客戶只能查自己的訂單，客服可以查任何人的", async () => {
-    const own = createMockResponse();
-    await controller.getOrder(call(tokens["may-token"], "a"), own);
-    expect(own.status).toHaveBeenCalledWith(200);
+  it("只有客服可以取消訂單", async () => {
+    const orderService = createOrders();
+    const controller = new OrderController(orderService);
 
-    const others = createMockResponse();
-    await controller.getOrder(call(tokens["may-token"], "b"), others);
-    expect(others.status).toHaveBeenCalledWith(403);
+    const customer = createMockResponse();
+    await controller.cancelOrder(call(tokens["may-token"]), customer);
+    expect(customer.status).toHaveBeenCalledWith(403);
+    expect(orderService.cancel).not.toHaveBeenCalled();
 
-    const staff = createMockResponse();
-    await controller.getOrder(call(tokens["staff-token"], "b"), staff);
-    expect(staff.status).toHaveBeenCalledWith(200);
+    await controller.cancelOrder(
+      call(tokens["staff-token"]),
+      createMockResponse()
+    );
+    expect(orderService.cancel).toHaveBeenCalledWith("a");
   });
 });
 
 describe("授權放 service", () => {
-  const orderService = new OrderServiceWithAuth({
-    findAll: async () => orders,
-    findById,
-  });
+  const orderDao = { findAll: async () => ["a", "b"], cancel: vi.fn() };
+  const orderService = new OrderServiceWithAuth(orderDao);
 
   it("只有客服能列出所有訂單", async () => {
     await expect(orderService.listOrders(tokens["may-token"])).rejects.toThrow(
@@ -371,13 +350,14 @@ describe("授權放 service", () => {
     ).resolves.toHaveLength(2);
   });
 
-  it("客戶只能查自己的訂單，客服可以查任何人的", async () => {
+  it("只有客服可以取消訂單", async () => {
     await expect(
-      orderService.getOrder("b", tokens["may-token"])
+      orderService.cancelOrder("a", tokens["may-token"])
     ).rejects.toThrow("FORBIDDEN");
-    await expect(
-      orderService.getOrder("b", tokens["staff-token"])
-    ).resolves.toMatchObject({ id: "b" });
+    expect(orderDao.cancel).not.toHaveBeenCalled();
+
+    await orderService.cancelOrder("a", tokens["staff-token"]);
+    expect(orderDao.cancel).toHaveBeenCalledWith("a");
   });
 });
 
