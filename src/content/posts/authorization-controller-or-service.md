@@ -56,12 +56,14 @@ io.use((socket, next) => {
 
 ## 授權放哪裡
 
-**授權**是確認你能不能做這件事。例如能不能看這份 profile、能不能取消訂單。失敗回 `403 Forbidden`。
+**授權**是確認你能不能做這件事。例如能不能看這筆訂單、能不能取消訂單。失敗回 `403 Forbidden`。
 
 那真的會讓人猶豫的常見的例子，則是：
 
-- **API 存取檢查**：這個 API 能被誰呼叫。例如 `GET /api/users/1` 只能查自己的 profile。
-- **業務授權**：這個人能不能做這項業務動作。例如只有客服員工才能取消訂單。
+- **API 存取檢查**：這個 API 能被誰呼叫。例如 `GET /api/orders/{orderId}` 只能查自己的訂單。
+- **業務授權**：這個人能不能做這項業務動作。例如取消訂單時，客戶只能取消自己的訂單，客服可以取消任何人的。
+
+這兩個例子都要先查出訂單是誰的，才能判斷。
 
 我的判斷方式是先看：**這個系統有幾個入口？**
 
@@ -70,26 +72,30 @@ io.use((socket, next) => {
 授權放在 controller（或 middleware）就夠了。
 
 ```ts
-// GET /api/users/:id
-async getUser(request, response) {
-  if (request.user.id !== request.params.id) {
+// GET /api/orders/:orderId
+async getOrder(request, response) {
+  const order = await this.orderService.getById(request.params.orderId);
+  if (!order) return response.status(404).json({ message: "Order not found" });
+
+  if (order.userId !== request.user.id) {
     return response.status(403).json({ message: "Forbidden" });
   }
 
-  const user = await this.userService.getById(request.params.id);
-  if (!user) return response.status(404).json({ message: "User not found" });
-
-  const { id, email, username } = user;
-  return response.status(200).json({ data: { id, email, username } });
+  const { id, status } = order;
+  return response.status(200).json({ data: { id, status } });
 }
 
 // POST /api/orders/:orderId/cancel
 async cancelOrder(request, response) {
-  if (request.user.role !== "staff") {
+  const order = await this.orderService.getById(request.params.orderId);
+  if (!order) return response.status(404).json({ message: "Order not found" });
+
+  const isOwner = order.userId === request.user.id;
+  if (request.user.role !== "staff" && !isOwner) {
     return response.status(403).json({ message: "Forbidden" });
   }
 
-  await this.orderService.cancel(request.params.orderId);
+  await this.orderService.cancel(order.id);
   return response.status(204).end();
 }
 ```
@@ -143,7 +149,7 @@ controller 仍然可以先做粗略的角色檢查，但不能只靠它。
 
 可以參考 [Spring Security 對 request 層與 method 層的比較](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html)。
 
-另外，比對 token 裡的 id 和 URL 的 id，只適用於最簡單的情況。例如訂單的 URL 是 `/api/orders/123`，就得查出訂單是誰的才能判斷，可以參考 [OWASP 對物件層級授權的說明](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/)。
+另外，只比對 token 裡的 id 和 URL 的 id 是不夠的。像訂單這種例子，URL 上只有訂單編號，得查出訂單是誰的才能判斷，可以參考 [OWASP 對物件層級授權的說明](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/)。
 
 ## 完整可執行範例
 
@@ -175,31 +181,42 @@ function verifyToken(token?: string) {
 }
 
 // ---- 情境一：只有 HTTP，授權放 controller ----
-class UserController {
-  constructor(private readonly userService: any) {}
-
-  async getUser(request: any, response: any) {
-    if (request.user.id !== request.params.id) {
-      return response.status(403).json({ message: "Forbidden" });
-    }
-
-    const user = await this.userService.getById(request.params.id);
-    if (!user) return response.status(404).json({ message: "User not found" });
-
-    const { id, email, username } = user;
-    return response.status(200).json({ data: { id, email, username } });
-  }
-}
+type Order = { id: string; userId: string; status: string };
 
 class OrderController {
-  constructor(private readonly orderService: any) {}
+  constructor(
+    private readonly orderService: {
+      getById(id: string): Promise<Order | undefined>;
+      cancel(id: string): Promise<void>;
+    }
+  ) {}
 
-  async cancelOrder(request: any, response: any) {
-    if (request.user.role !== "staff") {
+  async getOrder(request: any, response: any) {
+    const order = await this.orderService.getById(request.params.orderId);
+    if (!order) {
+      return response.status(404).json({ message: "Order not found" });
+    }
+
+    if (order.userId !== request.user.id) {
       return response.status(403).json({ message: "Forbidden" });
     }
 
-    await this.orderService.cancel(request.params.orderId);
+    const { id, status } = order;
+    return response.status(200).json({ data: { id, status } });
+  }
+
+  async cancelOrder(request: any, response: any) {
+    const order = await this.orderService.getById(request.params.orderId);
+    if (!order) {
+      return response.status(404).json({ message: "Order not found" });
+    }
+
+    const isOwner = order.userId === request.user.id;
+    if (request.user.role !== "staff" && !isOwner) {
+      return response.status(403).json({ message: "Forbidden" });
+    }
+
+    await this.orderService.cancel(order.id);
     return response.status(204).end();
   }
 }
@@ -249,48 +266,47 @@ const createMockResponse = () => {
 };
 
 describe("情境一：授權放 controller", () => {
-  const userService = {
-    getById: async (id: string) => ({
-      id,
-      email: "may@example.com",
-      username: "may",
-    }),
-  };
+  const orders: Order[] = [
+    { id: "a", userId: "1", status: "paid" },
+    { id: "b", userId: "9", status: "paid" },
+  ];
+  const createOrderService = () => ({
+    getById: async (id: string) => orders.find(order => order.id === id),
+    cancel: vi.fn(async (_id: string) => {}),
+  });
+  const call = (user: User, orderId: string) => ({
+    user,
+    params: { orderId },
+  });
 
-  it("只能查自己的 profile", async () => {
-    const controller = new UserController(userService);
+  it("只能查自己的訂單", async () => {
+    const controller = new OrderController(createOrderService());
+
     const own = createMockResponse();
-    await controller.getUser(
-      { user: tokens["may-token"], params: { id: "1" } },
-      own
-    );
+    await controller.getOrder(call(tokens["may-token"], "a"), own);
     expect(own.status).toHaveBeenCalledWith(200);
 
     const others = createMockResponse();
-    await controller.getUser(
-      { user: tokens["may-token"], params: { id: "2" } },
-      others
-    );
+    await controller.getOrder(call(tokens["may-token"], "b"), others);
     expect(others.status).toHaveBeenCalledWith(403);
   });
 
-  it("只有客服能取消訂單", async () => {
-    const orderService = { cancel: vi.fn() };
+  it("客戶只能取消自己的訂單，客服可以取消任何人的", async () => {
+    const orderService = createOrderService();
     const controller = new OrderController(orderService);
-    const response = createMockResponse();
 
-    await controller.cancelOrder(
-      { user: tokens["may-token"], params: { orderId: "a" } },
-      response
-    );
-    expect(response.status).toHaveBeenCalledWith(403);
+    const others = createMockResponse();
+    await controller.cancelOrder(call(tokens["may-token"], "b"), others);
+    expect(others.status).toHaveBeenCalledWith(403);
     expect(orderService.cancel).not.toHaveBeenCalled();
 
-    await controller.cancelOrder(
-      { user: tokens["staff-token"], params: { orderId: "a" } },
-      createMockResponse()
-    );
-    expect(orderService.cancel).toHaveBeenCalledWith("a");
+    const own = createMockResponse();
+    await controller.cancelOrder(call(tokens["may-token"], "a"), own);
+    expect(own.status).toHaveBeenCalledWith(204);
+
+    const staff = createMockResponse();
+    await controller.cancelOrder(call(tokens["staff-token"], "b"), staff);
+    expect(staff.status).toHaveBeenCalledWith(204);
   });
 });
 
