@@ -32,7 +32,7 @@ tags:
 // HTTP：每次請求都驗證 token
 function authenticate(request, response, next) {
   try {
-    const token = request.headers.authorization?.replace("Bearer ", "");
+    const token = request.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
     request.user = verifyToken(token);
     next();
   } catch {
@@ -65,13 +65,13 @@ io.use((socket, next) => {
 const canViewOrder = user.role === "staff" || order.userId === user.id;
 ```
 
-只看角色就能決定的檢查，可以在入口先擋掉。要看 service 方法有幾個地方呼叫：只有一個地方呼叫，就放 controller，有多個地方呼叫就放 service。
+只看角色就能決定的檢查，可以在入口先擋掉。其他的檢查，要看 service 方法有幾個地方呼叫：只有一個地方呼叫，就放 controller，有多個地方呼叫就放 service。
 
 要數的是呼叫的地方，不是傳輸協定。就算系統只有 HTTP，訂單頁、後台、匯出三支 API 都呼叫 `orderService.getById`，就算三個地方。
 
 ## 情境一：只有一個地方呼叫
 
-例如 `orderService.getById` 只有「查訂單詳情」這支 API 會用到，授權放在 controller（或 middleware）就夠了。
+例如 `orderService.getById` 只有「查訂單詳情」這支 API 會用到，授權放在 controller 就夠了。
 
 ### 寫在 controller
 
@@ -97,7 +97,7 @@ async getOrder(request, response) {
 }
 ```
 
-這樣的優點是符合很多框架的慣例（middleware、guard），service 的方法不用多帶 currentUser，只要打開 controller 就看得到誰能呼叫。缺點是未來多一個地方呼叫，例如後台的 API 或 Socket，就要記得再檢查一次。
+這樣的優點是 service 的方法不用多帶 currentUser，只要打開 controller 就看得到誰能呼叫。缺點是未來多一個地方呼叫，例如後台的 API 或 Socket，就要記得再檢查一次。所以出現第二個呼叫的地方時，就把檢查搬進 service。
 
 ## 情境二：有多個地方呼叫
 
@@ -311,7 +311,7 @@ class ThinOrderGateway {
 // ---- 情境二：HTTP 和 Socket，認證各自做，授權放 service ----
 function authenticate(request: any, response: any, next: () => void) {
   try {
-    const token = request.headers.authorization?.replace("Bearer ", "");
+    const token = request.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
     request.user = verifyToken(token);
     next();
   } catch {
@@ -427,6 +427,6 @@ describe("認證：兩個入口各自處理", () => {
 
 ## 結論
 
-只看角色就能決定的檢查，可以在入口先擋掉。要看 service 方法有幾個地方呼叫：只有一個地方呼叫，就放 controller，有多個地方呼叫就放 service。
+只看角色就能決定的檢查，可以在入口先擋掉。其他的檢查，要看 service 方法有幾個地方呼叫：只有一個地方呼叫，就放 controller，有多個地方呼叫就放 service。
 
 沒有絕對的對錯，只是設計架構上的取捨，畢竟每個方案都有優點跟缺點。
