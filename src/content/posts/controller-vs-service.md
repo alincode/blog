@@ -170,7 +170,7 @@ class AuthService {
 
 ### 建立物件時套用預設值與規則
 
-把輸入資料組成要存進資料庫的物件時，如果過程中有規則（轉換、預設值、查詢），這些規則屬於 service。單純的欄位複製不需要特別抽出來。
+把輸入資料組成要存進資料庫的物件時，如果過程中有規則（轉換、預設值、查詢），這些規則屬於 service。
 
 ```ts
 class UserService {
@@ -301,13 +301,78 @@ describe("AuthController.register", () => {
 
 ### 換入口不用重寫
 
-HTTP 只是其中一種入口。如果之後要改成接 Socket、排程或命令列，service 沒有依賴 `req`、`res`，就可以直接共用，只需要重寫入口那一層。
+HTTP 只是其中一種入口。以聊天室的 `sendMessage` 為例，用 HTTP 和 Socket 都可以送訊息，兩邊的入口不同，但「訊息怎麼存、怎麼廣播給房間裡的人」是同一件事，這部分放在 `ChatService`，兩個入口共用：
+
+```ts
+// ChatService：不認識 HTTP，也不認識 Socket
+class ChatService {
+  async sendMessage(roomId: string, userId: string, text: string) {
+    const isMember = await this.roomDao.isMember(roomId, userId);
+    if (!isMember) {
+      throw new Error("NOT_ROOM_MEMBER");
+    }
+
+    const message = await this.messageDao.create({ roomId, userId, text });
+    await this.broadcaster.toRoom(roomId, message);
+    return message;
+  }
+}
+
+// HTTP 入口：POST /api/rooms/:roomId/messages
+class ChatController {
+  async sendMessage(req: any, res: any) {
+    const { text } = req.body ?? {};
+    if (typeof text !== "string" || text.length === 0) {
+      return res.status(400).json({ message: "Invalid text" });
+    }
+
+    try {
+      const message = await this.chatService.sendMessage(
+        req.params.roomId,
+        req.user.id,
+        text
+      );
+      return res.status(201).json({ data: message });
+    } catch (e: any) {
+      if (e?.message === "NOT_ROOM_MEMBER") {
+        return res.status(403).json({ message: "Not a member of this room" });
+      }
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  }
+}
+
+// Socket 入口：socket.emit("sendMessage", { roomId, text })
+class ChatGateway {
+  async onSendMessage(socket: any, payload: { roomId: string; text: string }) {
+    const { roomId, text } = payload ?? {};
+    if (
+      typeof roomId !== "string" ||
+      typeof text !== "string" ||
+      text.length === 0
+    ) {
+      return socket.emit("error", { message: "Invalid payload" });
+    }
+
+    try {
+      await this.chatService.sendMessage(roomId, socket.data.userId, text);
+    } catch (e: any) {
+      if (e?.message === "NOT_ROOM_MEMBER") {
+        return socket.emit("error", { message: "Not a member of this room" });
+      }
+      return socket.emit("error", { message: "Internal server error" });
+    }
+  }
+}
+```
+
+兩個入口各自處理自己的格式檢查和回應方式（HTTP 回 status code，Socket 發 `error` 事件），`ChatService` 完全不用改。
 
 ## 結論
 
-判斷程式該放哪裡，我現在會問自己一個問題：**如果把 HTTP 換掉，這段程式還需要嗎？**
+判斷程式該放哪裡，我現在會問自己：
 
-- 需要換掉：跟 HTTP 有關的（格式檢查、權限檢查、回應格式與 status code），放 controller。
-- 不用換：跟 HTTP 無關的（商業規則、資料庫存取、物件生成），放 service。
+- 跟 HTTP 有關的（格式檢查、權限檢查、回應格式與 status code），放 controller。
+- 跟 HTTP 無關的（商業規則、資料庫存取、物件生成），放 service。
 
 每個 Pattern 都是前輩為了解決問題而演變出來的，多讀一些，就可以少踩一些雷。多希望我能更早領悟這個道理。
