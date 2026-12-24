@@ -139,7 +139,24 @@ export type Operator = { id: string; role: "customer" | "staff" };
 export const isStaff = (operator: Operator) => operator.role === "staff";
 ```
 
-`order.policy.ts` 就是上一節那個檔案，其他資源照同樣的寫法：
+```ts
+// order.policy.ts
+import { isStaff, type Operator } from "./types";
+
+const isOwner = (operator: Operator, order: Order) =>
+  order.userId === operator.id;
+const isOwnerOrStaff = (operator: Operator, order: Order) =>
+  isStaff(operator) || isOwner(operator, order);
+
+export const orderPolicy = {
+  view: isOwnerOrStaff, // 本人或客服
+  cancel: isOwnerOrStaff, // 本人或客服
+  updateAddress: isOwner, // 只有本人
+  refund: isStaff, // 只有客服
+};
+```
+
+其他資源照同樣的寫法：
 
 ```ts
 // user.policy.ts
