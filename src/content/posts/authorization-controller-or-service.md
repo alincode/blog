@@ -33,26 +33,26 @@ tags:
 
 ```ts
 // GET /api/users/:id
-async getUser(req, res) {
-  if (req.user.id !== req.params.id) {
-    return res.status(403).json({ message: "Forbidden" });
+async getUser(request, response) {
+  if (request.user.id !== request.params.id) {
+    return response.status(403).json({ message: "Forbidden" });
   }
 
-  const user = await this.userService.getById(req.params.id);
-  if (!user) return res.status(404).json({ message: "User not found" });
+  const user = await this.userService.getById(request.params.id);
+  if (!user) return response.status(404).json({ message: "User not found" });
 
   const { id, email, username } = user;
-  return res.status(200).json({ data: { id, email, username } });
+  return response.status(200).json({ data: { id, email, username } });
 }
 
 // POST /api/orders/:orderId/cancel
-async cancelOrder(req, res) {
-  if (req.user.role !== "staff") {
-    return res.status(403).json({ message: "Forbidden" });
+async cancelOrder(request, response) {
+  if (request.user.role !== "staff") {
+    return response.status(403).json({ message: "Forbidden" });
   }
 
-  await this.orderService.cancel(req.params.orderId);
-  return res.status(204).end();
+  await this.orderService.cancel(request.params.orderId);
+  return response.status(204).end();
 }
 ```
 
@@ -71,13 +71,13 @@ async cancelOrder(req, res) {
 
 ```ts
 // HTTP：每次請求都驗證 token
-function authenticate(req, res, next) {
+function authenticate(request, response, next) {
   try {
-    const token = req.headers.authorization?.replace("Bearer ", "");
-    req.user = verifyToken(token);
+    const token = request.headers.authorization?.replace("Bearer ", "");
+    request.user = verifyToken(token);
     next();
   } catch {
-    res.status(401).end();
+    response.status(401).end();
   }
 }
 
@@ -106,7 +106,11 @@ async sendMessage(roomId: string, userId: string, text: string) {
 
 ```ts
 // HTTP controller
-await chatService.sendMessage(req.params.roomId, req.user.id, req.body.text);
+await chatService.sendMessage(
+  request.params.roomId,
+  request.user.id,
+  request.body.text
+);
 
 // Socket gateway
 await chatService.sendMessage(roomId, socket.data.userId, text);

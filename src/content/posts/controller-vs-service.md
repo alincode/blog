@@ -46,7 +46,7 @@ Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIiwiZXhwI
 
 controller 要檢查的是：有沒有帶 `Authorization` header、格式是不是 `Bearer <token>`、簽章是否正確、是否已過期（`exp`）。沒有帶或驗證失敗，回 `401 Unauthorized`。
 
-驗證通過後，就知道「目前是誰」（例如 `req.user`）。
+驗證通過後，就知道「目前是誰」（例如 `request.user`）。
 
 ### 授權檢查
 
@@ -59,29 +59,29 @@ controller 要檢查的是：有沒有帶 `Authorization` header、格式是不�
 - User table 有非常多欄位，就算 `GET /api/users/1` 成功，response body 也不該回傳 User 的全部欄位，需要過濾掉不必要的資訊（例如密碼雜湊）
 
 ```ts
-async getUser(req: any, res: any) {
+async getUser(request: any, response: any) {
   try {
-    const user = await this.userService.getById(req.params.id);
+    const user = await this.userService.getById(request.params.id);
     if (!user) {
-      return res.status(404).json({ message: "User not found" });
+      return response.status(404).json({ message: "User not found" });
     }
 
     // 只回傳需要的欄位，不回傳 passwordHash
     const { id, email, username } = user;
-    return res.status(200).json({ data: { id, email, username } });
-  } catch (e) {
-    return res.status(500).json({ message: "Internal server error" });
+    return response.status(200).json({ data: { id, email, username } });
+  } catch (error) {
+    return response.status(500).json({ message: "Internal server error" });
   }
 }
 ```
 
 ### 只傳內容物給 service
 
-呼叫 service 時，只傳內容物（Object Data 或簡單型別值）。除非牽涉到 session、cookie 或 request header 等特定邏輯，否則不應該把整個 `req` 物件直接傳給 service，這樣會讓測試變得困難，也不利於共用（例如未來從 HTTP 改接 Socket 時）。
+呼叫 service 時，只傳內容物（Object Data 或簡單型別值）。牽涉到 session、cookie 或 request header 等特定邏輯，應該要把需要的內容物拿出來再傳給 service，否則這樣會讓測試變得困難，也不利於共用（例如未來從 HTTP 改接 Socket 時）。
 
 ```ts
-OrderService.create(req); // (X)
-OrderService.create(req.order); // (O)
+OrderService.create(request); // (X)
+OrderService.create(request.order); // (O)
 ```
 
 ### 避免在 controller 實作商業邏輯
@@ -95,8 +95,8 @@ OrderService.create(req.order); // (O)
 class AuthController {
   constructor(private readonly authService: AuthService) {}
 
-  async register(req: any, res: any) {
-    const { email, password } = req.body ?? {};
+  async register(request: any, response: any) {
+    const { email, password } = request.body ?? {};
 
     // 格式檢查（有沒有填、型別、基本格式）
     if (
@@ -105,20 +105,22 @@ class AuthController {
       typeof password !== "string" ||
       password.length < 8
     ) {
-      return res
+      return response
         .status(400)
         .json({ message: "Invalid email or password format" });
     }
 
     try {
-      // 只傳 email、password，不傳 req
+      // 只傳 email、password，不傳 request
       const created = await this.authService.register(email, password);
-      return res.status(201).json({ data: created });
-    } catch (e: any) {
-      if (e?.message === "EMAIL_ALREADY_REGISTERED") {
-        return res.status(409).json({ message: "Email already registered" });
+      return response.status(201).json({ data: created });
+    } catch (error: any) {
+      if (error?.message === "EMAIL_ALREADY_REGISTERED") {
+        return response
+          .status(409)
+          .json({ message: "Email already registered" });
       }
-      return res.status(500).json({ message: "Internal server error" });
+      return response.status(500).json({ message: "Internal server error" });
     }
   }
 }
@@ -158,7 +160,7 @@ async getShippingFee(user: User, order: Order) {
 class UserService {
   constructor(private readonly roleService: RoleService) {}
 
-  async buildNewUser(params: NewUserParams, source: "web" | "admin") {
+  async buildNewUser(params: NewUserParams, source: "member" | "admin") {
     const email = params.email.toLowerCase(); // email 一律轉小寫
     const role = await this.roleService.getDefaultRole(source); // 依註冊來源決定預設角色
 
@@ -203,7 +205,7 @@ class UserService {
     return user !== null;
   }
 
-  async createUser(params: NewUserParams, source: "web" | "admin") {
+  async createUser(params: NewUserParams, source: "member" | "admin") {
     const newUser = await this.buildNewUser(params, source); // 上一節的 buildNewUser
     return this.userDao.create(newUser);
   }
@@ -225,7 +227,10 @@ class AuthService {
       throw new Error("EMAIL_ALREADY_REGISTERED");
     }
 
-    const user = await this.userService.createUser({ email, password }, "web");
+    const user = await this.userService.createUser(
+      { email, password },
+      "member"
+    );
     return { id: user.id, email: user.email };
   }
 }
@@ -241,7 +246,7 @@ class AuthService {
 
 ### 易於測試
 
-把 `req` 物件留在 controller 層級，寫 service 和 controller 的測試時，都會簡單很多。以下測試使用 Vitest，`vi.fn()` 是建立假的函式；如果你用的是 Jest，把 `vi` 換成 `jest` 即可。
+把 request 物件留在 controller 層級，寫 service 和 controller 的測試時，都會簡單很多。以下測試使用 Vitest，`vi.fn()` 是建立假的函式；如果你用的是 Jest，把 `vi` 換成 `jest` 即可。
 
 service 的測試不需要組出假的 request，直接傳 email 和 password 就好，`UserService` 換成假的：
 
@@ -266,24 +271,24 @@ controller 的測試則把 service 換成假的，只確認格式檢查和 HTTP 
 
 ```ts
 const createMockResponse = () => {
-  const res: any = {};
-  res.status = vi.fn().mockReturnValue(res);
-  res.json = vi.fn().mockReturnValue(res);
-  return res;
+  const response: any = {};
+  response.status = vi.fn().mockReturnValue(response);
+  response.json = vi.fn().mockReturnValue(response);
+  return response;
 };
 
 describe("AuthController.register", () => {
   it("email 格式錯誤時回 400，而且不會呼叫 service", async () => {
     const authService = { register: vi.fn() };
     const controller = new AuthController(authService as any);
-    const res = createMockResponse();
+    const response = createMockResponse();
 
     await controller.register(
       { body: { email: "not-an-email", password: "12345678" } },
-      res
+      response
     );
 
-    expect(res.status).toHaveBeenCalledWith(400);
+    expect(response.status).toHaveBeenCalledWith(400);
     expect(authService.register).not.toHaveBeenCalled();
   });
 });
@@ -291,7 +296,7 @@ describe("AuthController.register", () => {
 
 ### 換傳輸協定不用重寫
 
-HTTP 只是其中一種傳輸協定。service 不認識 `req`，改接 Socket 或排程時就可以直接共用。實際的例子見[第二篇的聊天室](/blog/posts/authorization-controller-or-service/)。
+HTTP 只是其中一種傳輸協定。不把 request 傳給 service，那改接 Socket 或排程時就可以直接共用。
 
 ## 結論
 
@@ -301,8 +306,6 @@ HTTP 只是其中一種傳輸協定。service 不認識 `req`，改接 Socket �
 - 跟 HTTP 無關的（商業規則、資料庫存取、物件生成），放 service。
 
 每個 Pattern 都是前輩為了解決問題而演變出來的，多讀一些，就可以少踩一些雷。多希望我能更早領悟這個道理。
-
-授權比較特別，只有一個入口時可以放 controller，有多個入口時要放 service，見[第二篇](/blog/posts/authorization-controller-or-service/)。
 
 ## 延伸閱讀
 
