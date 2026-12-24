@@ -2,13 +2,14 @@
 import type { CollectionEntry } from "astro:content";
 import { getPostUrl } from "@/utils/getPostPaths";
 import { toTransitionName } from "@/utils/toTransitionName";
+import { getReadingMinutes } from "@/utils/getReadingMinutes";
 import Datetime from "./Datetime.astro";
 
 type Props = {
   variant?: "h2" | "h3";
 } & CollectionEntry<"posts">;
 
-const { variant: Heading = "h2", id, data, filePath } = Astro.props;
+const { variant: Heading = "h2", id, data, filePath, body } = Astro.props;
 
 const { title, description, ...props } = data;
 ---
@@ -24,6 +25,14 @@ const { title, description, ...props } = data;
   >
     <Heading transition:name={toTransitionName(id)}>{title}</Heading>
   </a>
-  <Datetime {...props} />
+  <div class="flex items-center gap-x-2">
+    <Datetime {...props} />
+    <span class="text-muted-foreground" aria-hidden="true">
+      |
+    </span>
+    <span class="text-muted-foreground text-base">
+      預估閱讀 {getReadingMinutes(body ?? "")} 分鐘
+    </span>
+  </div>
   <p>{description}</p>
 </li>

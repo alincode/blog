@@ -7,6 +7,7 @@ import Datetime from "@/components/Datetime.astro";
 import Tag from "@/components/Tag.astro";
 import { getPostSlug, getPostUrl } from "@/utils/getPostPaths";
 import { getSortedPosts } from "@/utils/getSortedPosts";
+import { getReadingMinutes } from "@/utils/getReadingMinutes";
 import { slugifyStr } from "@/utils/slugify";
 import { toTransitionName } from "@/utils/toTransitionName";
 import EditPost from "./_components/EditPost.astro";
@@ -76,6 +77,8 @@ const {
   hideToc,
 } = post.data;
 
+const readingMinutes = getReadingMinutes(post.body ?? "");
+
 const { Content, headings } = await render(post);
 const tocHeadings = config.features.toc && !hideToc ? headings : [];
 
@@ -126,6 +129,12 @@ const ogImage = ogImageUrl
 
     <div class="my-2 flex items-center gap-2">
       <Datetime {pubDatetime} {modDatetime} {timezone} size="lg" />
+      <span aria-hidden="true" class="text-muted-foreground">
+        |
+      </span>
+      <span class="text-muted-foreground text-base">
+        預估閱讀 {readingMinutes} 分鐘
+      </span>
       <span
         aria-hidden="true"
         class:list={[
