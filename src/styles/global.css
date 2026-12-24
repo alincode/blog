@@ -19,6 +19,9 @@
   body {
     line-height: 1.9;
   }
+  html.fonts-pending body {
+    opacity: 0;
+  }
   code,
   pre {
     font-family:
