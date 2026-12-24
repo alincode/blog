@@ -1,7 +1,7 @@
 ---
 title: "Controller 與 Service 的職責：程式碼該放哪一層？"
 pubDatetime: 2016-03-11T00:00:00+08:00
-modDatetime: 2026-12-24T18:00:00+08:00
+modDatetime: 2026-12-24T19:30:00+08:00
 description: "說明 controller 與 service 各自的責任：controller 負責格式檢查、認證與 HTTP 回應，service 負責授權、商業規則與資料庫存取，並以註冊與聊天室為例，說明這樣分層對重用與測試的好處。"
 tags:
   - "後端"
@@ -144,7 +144,19 @@ service 的責任主要包含：商業邏輯、業務授權（誰能做這項業
 
 ### 商業邏輯
 
-(e.g. 寄信、訂單計算、與第三方平台溝通…)
+商業邏輯，指的是「就算沒有這套系統，這家公司本來就要遵守的規則」。滿 1000 元免運、VIP 有折扣、庫存不足不能下單、已出貨的訂單不能取消、訂單成立要寄通知信……這些是公司的商業決定，不是技術決定，換成 App、Socket 或排程來呼叫，規則都不該變。
+
+常見的商業邏輯有幾類：
+
+- 計算：運費、折扣、稅金、點數回饋、訂單總額
+- 狀態規則：訂單能不能從「已出貨」改回「待付款」，哪些狀態才能退款
+- 限制條件：庫存夠不夠、優惠券有沒有過期、每人限用一次
+- 流程編排：下單時要扣庫存、建立訂單、扣款，任何一步失敗就整個復原
+- 與外部溝通：寄信、推播、呼叫金流或物流平台
+
+判斷時可以問自己：這條規則，如果換個人（例如產品經理）來決定，會不會改？會的話，多半就是商業邏輯。HTTP status code 怎麼回、欄位長度限制多少，則不屬於這一類。
+
+最簡單的例子是運費：
 
 ```ts
 async getShippingFee(user: User, order: Order) {
@@ -155,6 +167,106 @@ async getShippingFee(user: User, order: Order) {
   return 70;
 }
 ```
+
+#### 把規則寫成不碰資料庫的函式
+
+商業邏輯不一定每一行都要查資料庫。純計算的規則，可以獨立寫成不碰資料庫、不碰網路的函式，輸入什麼、就算出什麼，測試時連假的 Dao 都不用準備：
+
+```ts
+type Coupon = { code: string; discountRate: number; expiresAt: Date };
+
+function calculateOrderTotal(
+  items: { price: number; quantity: number }[],
+  coupon: Coupon | null,
+  now: Date
+) {
+  const subtotal = items.reduce((sum, i) => sum + i.price * i.quantity, 0);
+
+  // 優惠券過期就當作沒有，不報錯
+  const rate = coupon && coupon.expiresAt > now ? coupon.discountRate : 0;
+  return Math.round(subtotal * (1 - rate));
+}
+```
+
+連「現在幾點」都用參數傳進來，而不是在函式裡呼叫 `new Date()`，這樣測試「優惠券剛好過期」的情境，就不需要動系統時間。
+
+#### 狀態規則集中管理
+
+訂單狀態能怎麼轉換，是典型的商業規則。如果每個地方都自己寫 `if (order.status === "shipped")`，規則很快就會散落各處、彼此矛盾。把它集中成一張表：
+
+```ts
+type OrderStatus = "pending" | "paid" | "shipped" | "cancelled";
+
+const allowedTransitions: Record<OrderStatus, OrderStatus[]> = {
+  pending: ["paid", "cancelled"],
+  paid: ["shipped", "cancelled"],
+  shipped: [], // 出貨後不能取消，要走退貨流程
+  cancelled: [],
+};
+
+function assertCanTransition(from: OrderStatus, to: OrderStatus) {
+  if (!allowedTransitions[from].includes(to)) {
+    throw new Error("INVALID_ORDER_STATUS_TRANSITION");
+  }
+}
+```
+
+之後產品說「已付款但還沒出貨的訂單也要能退款」，只需要改這張表。
+
+#### 把流程串起來：下單
+
+service 的工作，是把上面這些規則和資料存取串成一個完整的流程。下單要查庫存、算金額、扣庫存、建立訂單，這幾步必須一起成功或一起失敗，所以放進同一個交易（transaction）裡；寄信這種不能復原的副作用，則等交易成功之後再做：
+
+```ts
+class CheckoutService {
+  constructor(
+    private readonly productDao: ProductDao,
+    private readonly orderDao: OrderDao,
+    private readonly couponDao: CouponDao,
+    private readonly mailer: Mailer,
+    private readonly db: Database
+  ) {}
+
+  async checkout(
+    userId: string,
+    cart: { productId: string; quantity: number }[],
+    couponCode?: string
+  ) {
+    const order = await this.db.transaction(async tx => {
+      // 1. 庫存檢查與扣除（鎖定資料列，避免兩個人同時買走最後一件）
+      const items = [];
+      for (const { productId, quantity } of cart) {
+        const product = await this.productDao.findByIdForUpdate(tx, productId);
+        if (!product || product.stock < quantity) {
+          throw new Error("OUT_OF_STOCK");
+        }
+        await this.productDao.decreaseStock(tx, productId, quantity);
+        items.push({ productId, price: product.price, quantity });
+      }
+
+      // 2. 套用優惠券、計算金額（純計算，交給前面的函式）
+      const coupon = couponCode
+        ? await this.couponDao.find(tx, couponCode)
+        : null;
+      const total = calculateOrderTotal(items, coupon, new Date());
+
+      // 3. 建立訂單
+      return this.orderDao.create(tx, {
+        userId,
+        items,
+        total,
+        status: "pending",
+      });
+    });
+
+    // 4. 交易成功後才寄信：信寄出去就收不回來，不能放在交易裡面
+    await this.mailer.sendOrderCreated(userId, order.id);
+    return order;
+  }
+}
+```
+
+controller 對這一切一無所知，它只需要把 `OUT_OF_STOCK` 轉成 `409`、其他錯誤轉成 `500`。如果哪天要加「滿額送贈品」，只改 service，controller 一行都不用動。
 
 ### 業務授權
 
