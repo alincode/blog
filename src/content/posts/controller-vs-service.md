@@ -229,17 +229,75 @@ class UserService {
 
 ### 職責分明，規則只放一個地方
 
-格式檢查和權限檢查放在 controller，商業規則放在 service，各做一次，不重複也不遺漏。以註冊為例，「email 有沒有註冊過」只寫在 `AuthService`，不管請求從哪裡進來，這條規則都會被執行到。
+格式檢查和權限檢查放在 controller，商業規則放在 service，各做一次，不重複也不遺漏。
 
 如果 controller 跟 service 都在做值的檢查，不但重工，還可能哪天兩邊都以為對方做了，結果根本沒人檢查，所以遊戲規則要先講好。
 
-想了解更多減少重工的做法，可以看看 [Clean Code](http://www.books.com.tw/products/0010579897)。如果還沒看過，可以先看比較薄的 [Kent Beck 的實作模式](http://www.books.com.tw/products/0010611737)，裡面談的東西好像都可以馬上運用在工作中。
+想了解更多，可以看看 [Clean Code](http://www.books.com.tw/products/0010579897)。如果覺得 Clean Code 太厚，可以先看比較薄的 [Kent Beck 的實作模式](http://www.books.com.tw/products/0010611737)，裡面談的東西好像都可以馬上運用在工作中。
 
 ### 易於測試
 
-如果 controller 把整個 `req` 傳給 service，service 的測試就得先組出一個假的 request，等於把 controller 的環境再搭一次。只傳 Object data 或簡單型別值，測試只要直接呼叫 `register(email, password)` 就好。
+把 `req` 物件留在 controller 層級，寫 service 和 controller 的測試時，都會簡單很多。
 
-controller 的測試也變簡單：假裝 service 回傳成功或丟出錯誤，只需要確認格式檢查、權限檢查與 HTTP status code 對不對。
+service 的測試不需要組出假的 request，直接傳 email 和 password 就好：
+
+```ts
+describe("AuthService.register", () => {
+  it("email 已註冊時丟出 EMAIL_ALREADY_REGISTERED", async () => {
+    const userService = new UserService();
+    await userService.createUser("a@example.com", "hashed:12345678");
+    const authService = new AuthService(userService);
+
+    await expect(
+      authService.register("a@example.com", "12345678")
+    ).rejects.toThrow("EMAIL_ALREADY_REGISTERED");
+  });
+});
+```
+
+controller 的測試則把 service 換成假的，只確認格式檢查和 HTTP status code：
+
+```ts
+const createMockResponse = () => {
+  const res: any = {};
+  res.status = vi.fn().mockReturnValue(res);
+  res.json = vi.fn().mockReturnValue(res);
+  return res;
+};
+
+describe("AuthController.register", () => {
+  it("email 格式錯誤時回 400，而且不會呼叫 service", async () => {
+    const authService = { register: vi.fn() };
+    const controller = new AuthController(authService as any);
+    const res = createMockResponse();
+
+    await controller.register(
+      { body: { email: "not-an-email", password: "12345678" } },
+      res
+    );
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(authService.register).not.toHaveBeenCalled();
+  });
+
+  it("email 已註冊時回 409", async () => {
+    const authService = {
+      register: vi
+        .fn()
+        .mockRejectedValue(new Error("EMAIL_ALREADY_REGISTERED")),
+    };
+    const controller = new AuthController(authService as any);
+    const res = createMockResponse();
+
+    await controller.register(
+      { body: { email: "a@example.com", password: "12345678" } },
+      res
+    );
+
+    expect(res.status).toHaveBeenCalledWith(409);
+  });
+});
+```
 
 ### 換入口不用重寫
 
