@@ -298,6 +298,206 @@ describe("AuthController.register", () => {
 
 HTTP 只是其中一種傳輸協定。不把 request 傳給 service，那改接 Socket 或排程時就可以直接共用。
 
+## 完整可執行範例
+
+上面的範例是片段。下面這個檔案包含註冊的 controller、service、Dao 和測試，資料庫和外部套件用假的代替，可以直接執行。需要 Node.js 22.12 以上：
+
+```bash
+npm init -y
+npm pkg set type=module
+npm install -D vitest
+npx vitest run
+```
+
+<details>
+<summary>展開 register.test.ts</summary>
+
+```ts
+import { describe, expect, it, vi } from "vitest";
+
+// ---- 假的資料庫與外部函式（實際專案換成你的 ORM 和雜湊套件） ----
+type NewUserParams = {
+  email: string;
+  password: string;
+  username?: string;
+  subscription?: boolean;
+};
+type NewUser = {
+  email: string;
+  username: string;
+  passwordHash: string;
+  roleId: string;
+  subscription: boolean;
+};
+type User = NewUser & { id: string };
+
+const users: User[] = [];
+const db = {
+  users: {
+    async findOne({ where }: { where: { email: string } }) {
+      return users.find(user => user.email === where.email) ?? null;
+    },
+    async create(newUser: NewUser) {
+      const user = { id: String(users.length + 1), ...newUser };
+      users.push(user);
+      return user;
+    },
+  },
+};
+const hashPassword = async (password: string) => `hashed:${password}`;
+
+// ---- Dao 與 service ----
+class UserDao {
+  async findByEmail(email: string) {
+    return db.users.findOne({ where: { email } });
+  }
+
+  async create(user: NewUser) {
+    return db.users.create(user);
+  }
+}
+
+class RoleService {
+  async getDefaultRole(source: "member" | "admin") {
+    return { id: `${source}-role` };
+  }
+}
+
+class UserService {
+  constructor(
+    private readonly userDao: UserDao,
+    private readonly roleService: RoleService
+  ) {}
+
+  async existsByEmail(email: string) {
+    const user = await this.userDao.findByEmail(email.toLowerCase());
+    return user !== null;
+  }
+
+  async buildNewUser(params: NewUserParams, source: "member" | "admin") {
+    const email = params.email.toLowerCase();
+    const role = await this.roleService.getDefaultRole(source);
+
+    return {
+      email,
+      username: params.username ?? email.split("@")[0],
+      passwordHash: await hashPassword(params.password),
+      roleId: role.id,
+      subscription: params.subscription ?? false,
+    };
+  }
+
+  async createUser(params: NewUserParams, source: "member" | "admin") {
+    const newUser = await this.buildNewUser(params, source);
+    return this.userDao.create(newUser);
+  }
+}
+
+class AuthService {
+  constructor(private readonly userService: UserService) {}
+
+  async register(email: string, password: string) {
+    const exists = await this.userService.existsByEmail(email);
+    if (exists) {
+      throw new Error("EMAIL_ALREADY_REGISTERED");
+    }
+
+    const user = await this.userService.createUser(
+      { email, password },
+      "member"
+    );
+    return { id: user.id, email: user.email };
+  }
+}
+
+// ---- controller ----
+class AuthController {
+  constructor(private readonly authService: AuthService) {}
+
+  async register(request: any, response: any) {
+    const { email, password } = request.body ?? {};
+
+    if (
+      typeof email !== "string" ||
+      !email.includes("@") ||
+      typeof password !== "string" ||
+      password.length < 8
+    ) {
+      return response
+        .status(400)
+        .json({ message: "Invalid email or password format" });
+    }
+
+    try {
+      const created = await this.authService.register(email, password);
+      return response.status(201).json({ data: created });
+    } catch (error: any) {
+      if (error?.message === "EMAIL_ALREADY_REGISTERED") {
+        return response
+          .status(409)
+          .json({ message: "Email already registered" });
+      }
+      return response.status(500).json({ message: "Internal server error" });
+    }
+  }
+}
+
+// ---- 測試 ----
+const createMockResponse = () => {
+  const response: any = {};
+  response.status = vi.fn().mockReturnValue(response);
+  response.json = vi.fn().mockReturnValue(response);
+  return response;
+};
+
+describe("AuthService.register", () => {
+  it("email 已註冊時丟出 EMAIL_ALREADY_REGISTERED", async () => {
+    const userService = {
+      existsByEmail: vi.fn().mockResolvedValue(true),
+      createUser: vi.fn(),
+    };
+    const authService = new AuthService(userService as any);
+
+    await expect(
+      authService.register("a@example.com", "12345678")
+    ).rejects.toThrow("EMAIL_ALREADY_REGISTERED");
+    expect(userService.createUser).not.toHaveBeenCalled();
+  });
+});
+
+describe("AuthController.register", () => {
+  it("email 格式錯誤時回 400，而且不會呼叫 service", async () => {
+    const authService = { register: vi.fn() };
+    const controller = new AuthController(authService as any);
+    const response = createMockResponse();
+
+    await controller.register(
+      { body: { email: "not-an-email", password: "12345678" } },
+      response
+    );
+
+    expect(response.status).toHaveBeenCalledWith(400);
+    expect(authService.register).not.toHaveBeenCalled();
+  });
+
+  it("第一次註冊回 201，同一個 email 再註冊回 409", async () => {
+    const userService = new UserService(new UserDao(), new RoleService());
+    const controller = new AuthController(new AuthService(userService));
+    const request = { body: { email: "A@example.com", password: "12345678" } };
+
+    const first = createMockResponse();
+    await controller.register(request, first);
+    expect(first.status).toHaveBeenCalledWith(201);
+
+    const second = createMockResponse();
+    await controller.register(request, second);
+    expect(second.status).toHaveBeenCalledWith(409);
+  });
+});
+```
+
+</details>
+
 ## 結論
 
 判斷程式該放哪裡，我現在會問自己：

@@ -138,6 +138,189 @@ controller 仍然可以先做粗略的角色檢查，但不能只靠它。
 
 另外，比對 token 裡的 id 和 URL 的 id，只適用於最簡單的情況。例如訂單的 URL 是 `/api/orders/123`，就得查出訂單是誰的才能判斷，可以參考 [OWASP 對物件層級授權的說明](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/)。
 
+## 完整可執行範例
+
+上面的範例是片段。下面這個檔案包含兩種情境的授權和測試，資料庫和外部套件用假的代替，可以直接執行。需要 Node.js 22.12 以上：
+
+```bash
+npm init -y
+npm pkg set type=module
+npm install -D vitest
+npx vitest run
+```
+
+<details>
+<summary>展開 authorization.test.ts</summary>
+
+```ts
+import { describe, expect, it, vi } from "vitest";
+
+// ---- 假的 token 驗證與資料（實際專案換成 JWT 套件和資料庫） ----
+type User = { id: string; role: "customer" | "staff" };
+const tokens: Record<string, User> = {
+  "may-token": { id: "1", role: "customer" },
+  "staff-token": { id: "2", role: "staff" },
+};
+function verifyToken(token?: string) {
+  const user = tokens[token ?? ""];
+  if (!user) throw new Error("INVALID_TOKEN");
+  return user;
+}
+
+// ---- 情境一：只有 HTTP，授權放 controller ----
+class UserController {
+  constructor(private readonly userService: any) {}
+
+  async getUser(request: any, response: any) {
+    if (request.user.id !== request.params.id) {
+      return response.status(403).json({ message: "Forbidden" });
+    }
+
+    const user = await this.userService.getById(request.params.id);
+    if (!user) return response.status(404).json({ message: "User not found" });
+
+    const { id, email, username } = user;
+    return response.status(200).json({ data: { id, email, username } });
+  }
+}
+
+class OrderController {
+  constructor(private readonly orderService: any) {}
+
+  async cancelOrder(request: any, response: any) {
+    if (request.user.role !== "staff") {
+      return response.status(403).json({ message: "Forbidden" });
+    }
+
+    await this.orderService.cancel(request.params.orderId);
+    return response.status(204).end();
+  }
+}
+
+// ---- 情境二：HTTP 和 Socket，認證各自做，授權放 service ----
+function authenticate(request: any, response: any, next: () => void) {
+  try {
+    const token = request.headers.authorization?.replace("Bearer ", "");
+    request.user = verifyToken(token);
+    next();
+  } catch {
+    response.status(401).end();
+  }
+}
+
+function authenticateSocket(socket: any, next: (error?: Error) => void) {
+  try {
+    const user = verifyToken(socket.handshake.auth.token);
+    socket.data.userId = user.id;
+    next();
+  } catch {
+    next(new Error("UNAUTHORIZED"));
+  }
+}
+
+class ChatService {
+  constructor(
+    private readonly roomDao: {
+      isMember(roomId: string, userId: string): Promise<boolean>;
+    }
+  ) {}
+
+  async sendMessage(roomId: string, userId: string, text: string) {
+    const isMember = await this.roomDao.isMember(roomId, userId);
+    if (!isMember) throw new Error("FORBIDDEN");
+    return { roomId, userId, text };
+  }
+}
+
+// ---- 測試 ----
+const createMockResponse = () => {
+  const response: any = {};
+  response.status = vi.fn().mockReturnValue(response);
+  response.json = vi.fn().mockReturnValue(response);
+  response.end = vi.fn().mockReturnValue(response);
+  return response;
+};
+
+describe("情境一：授權放 controller", () => {
+  const userService = {
+    getById: async (id: string) => ({
+      id,
+      email: "may@example.com",
+      username: "may",
+    }),
+  };
+
+  it("只能查自己的 profile", async () => {
+    const controller = new UserController(userService);
+    const own = createMockResponse();
+    await controller.getUser(
+      { user: tokens["may-token"], params: { id: "1" } },
+      own
+    );
+    expect(own.status).toHaveBeenCalledWith(200);
+
+    const others = createMockResponse();
+    await controller.getUser(
+      { user: tokens["may-token"], params: { id: "2" } },
+      others
+    );
+    expect(others.status).toHaveBeenCalledWith(403);
+  });
+
+  it("只有客服能取消訂單", async () => {
+    const orderService = { cancel: vi.fn() };
+    const controller = new OrderController(orderService);
+    const response = createMockResponse();
+
+    await controller.cancelOrder(
+      { user: tokens["may-token"], params: { orderId: "a" } },
+      response
+    );
+    expect(response.status).toHaveBeenCalledWith(403);
+    expect(orderService.cancel).not.toHaveBeenCalled();
+
+    await controller.cancelOrder(
+      { user: tokens["staff-token"], params: { orderId: "a" } },
+      createMockResponse()
+    );
+    expect(orderService.cancel).toHaveBeenCalledWith("a");
+  });
+});
+
+describe("情境二：兩個入口共用 service 的授權", () => {
+  const chatService = new ChatService({
+    isMember: async (_roomId, userId) => userId === "1",
+  });
+
+  it("HTTP：token 正確才會進到 service", async () => {
+    const request: any = { headers: { authorization: "Bearer may-token" } };
+    const next = vi.fn();
+    authenticate(request, createMockResponse(), next);
+    expect(next).toHaveBeenCalled();
+    await expect(
+      chatService.sendMessage("room", request.user.id, "hi")
+    ).resolves.toMatchObject({ text: "hi" });
+
+    const response = createMockResponse();
+    authenticate({ headers: {} }, response, vi.fn());
+    expect(response.status).toHaveBeenCalledWith(401);
+  });
+
+  it("Socket：不是房間成員一樣會被擋", async () => {
+    const socket: any = {
+      handshake: { auth: { token: "staff-token" } },
+      data: {},
+    };
+    authenticateSocket(socket, vi.fn());
+    await expect(
+      chatService.sendMessage("room", socket.data.userId, "hi")
+    ).rejects.toThrow("FORBIDDEN");
+  });
+});
+```
+
+</details>
+
 ## 結論
 
 只有 HTTP 就放 controller，有多個入口就放 service。沒有絕對的對錯，重點是團隊要有一致的約定。

@@ -129,6 +129,109 @@ it("一般客戶不能取消訂單", async () => {
 });
 ```
 
+## 完整可執行範例
+
+上面的範例是片段。下面這個檔案包含policy、authorize、service 和測試，資料庫和外部套件用假的代替，可以直接執行。需要 Node.js 22.12 以上：
+
+```bash
+npm init -y
+npm pkg set type=module
+npm install -D vitest
+npx vitest run
+```
+
+<details>
+<summary>展開 policy.test.ts</summary>
+
+```ts
+import { describe, expect, it, vi } from "vitest";
+
+// ---- types.ts ----
+type Operator = { id: string; role: "customer" | "staff" };
+type Order = { id: string; userId: string; status: "paid" | "shipped" };
+const isStaff = (operator: Operator) => operator.role === "staff";
+
+// ---- order.policy.ts ----
+const orderPolicy = {
+  view: (operator: Operator, order: Order) =>
+    isStaff(operator) || order.userId === operator.id,
+  cancel: (operator: Operator) => isStaff(operator),
+};
+
+// ---- user.policy.ts ----
+const userPolicy = {
+  viewProfile: (operator: Operator, userId: string) =>
+    isStaff(operator) || operator.id === userId,
+};
+
+// ---- authorize.ts ----
+function authorize(allowed: boolean) {
+  if (!allowed) throw new Error("FORBIDDEN");
+}
+
+// ---- order.service.ts ----
+class OrderService {
+  constructor(
+    private readonly orderDao: {
+      findById(id: string): Promise<Order | undefined>;
+    }
+  ) {}
+
+  async cancel(orderId: string, operator: Operator) {
+    authorize(orderPolicy.cancel(operator));
+
+    const order = await this.orderDao.findById(orderId);
+    if (!order) throw new Error("ORDER_NOT_FOUND");
+    if (order.status === "shipped") {
+      throw new Error("ORDER_ALREADY_SHIPPED");
+    }
+    return { ...order, status: "cancelled" };
+  }
+}
+
+// ---- 測試 ----
+const orders: Order[] = [
+  { id: "order-1", userId: "1", status: "paid" },
+  { id: "order-2", userId: "1", status: "shipped" },
+];
+const orderDao = {
+  findById: vi.fn(async (id: string) => orders.find(order => order.id === id)),
+};
+const orderService = new OrderService(orderDao);
+const customer: Operator = { id: "1", role: "customer" };
+const staff: Operator = { id: "2", role: "staff" };
+
+describe("授權", () => {
+  it("一般客戶不能取消訂單", async () => {
+    await expect(orderService.cancel("order-1", customer)).rejects.toThrow(
+      "FORBIDDEN"
+    );
+  });
+
+  it("客服可以取消還沒出貨的訂單", async () => {
+    await expect(orderService.cancel("order-1", staff)).resolves.toMatchObject({
+      status: "cancelled",
+    });
+  });
+
+  it("別人的訂單和 profile，一般客戶看不到", () => {
+    const stranger: Operator = { id: "9", role: "customer" };
+    expect(orderPolicy.view(stranger, orders[0])).toBe(false);
+    expect(userPolicy.viewProfile(stranger, "1")).toBe(false);
+  });
+});
+
+describe("商業規則", () => {
+  it("已出貨的訂單，客服也不能取消", async () => {
+    await expect(orderService.cancel("order-2", staff)).rejects.toThrow(
+      "ORDER_ALREADY_SHIPPED"
+    );
+  });
+});
+```
+
+</details>
+
 ## 結論
 
 切分是為了更好維護，但切到看不完整、上下文斷裂，就本末倒置了。
