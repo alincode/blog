@@ -89,8 +89,11 @@ if (!orders.every(order => canCancelOrder(operator, order))) {
   throw new Error("FORBIDDEN");
 }
 
-// 查詢訂單：告訴前端要不要顯示取消按鈕
-return { ...order, canCancel: canCancelOrder(operator, order) };
+// 查詢訂單：有權限，而且還沒出貨，前端才顯示取消按鈕
+return {
+  ...order,
+  canCancel: canCancelOrder(operator, order) && order.status !== "shipped",
+};
 ```
 
 ### 整理成 policy 檔
@@ -266,7 +269,7 @@ function cancelMany(operator: Operator, orders: Order[]) {
 
 const getDetail = (operator: Operator, order: Order) => ({
   ...order,
-  canCancel: canCancelOrder(operator, order),
+  canCancel: canCancelOrder(operator, order) && order.status !== "shipped",
 });
 
 // ---- 測試 ----
@@ -304,6 +307,11 @@ describe("抽成一個函式", () => {
   it("canCancel 和取消用的是同一條規則", () => {
     expect(getDetail(customer, orders[0]).canCancel).toBe(true);
     expect(getDetail(stranger, orders[0]).canCancel).toBe(false);
+  });
+
+  it("已出貨的訂單，本人和客服都看不到取消按鈕", () => {
+    expect(getDetail(customer, orders[1]).canCancel).toBe(false);
+    expect(getDetail(staff, orders[1]).canCancel).toBe(false);
   });
 });
 
