@@ -168,25 +168,29 @@ class AuthService {
 }
 ```
 
-### 複雜的物件生成
+### 建立物件時套用預設值與規則
 
-```js
-getNewUser : async(...略...) => {
-  let newUser = {
-    username: newUserParams.username || newUserParams.email,
-    email: newUserParams.email,
-    fullName: newUserParams.fullName,
-    gender: newUserParams.gender || 'none',
-    RoleId: role.id,
-    mobile: newUserParams.mobile,
-    city: newUserParams.city,
-    region: newUserParams.region,
-    zipcode: newUserParams.zipcode,
-    address: newUserParams.address,
-    privacyTermsAgree: newUserParams.privacyTermsAgree || false,
-    subscription: newUserParams.subscription || false,
+把輸入資料組成要存進資料庫的物件時，如果過程中有規則（轉換、預設值、查詢），這些規則屬於 service。單純的欄位複製不需要特別抽出來。
+
+```ts
+class UserService {
+  constructor(
+    private readonly userDao: UserDao,
+    private readonly roleService: RoleService
+  ) {}
+
+  async buildNewUser(params: NewUserParams, source: "web" | "admin") {
+    const email = params.email.toLowerCase(); // email 一律轉小寫
+    const role = await this.roleService.getDefaultRole(source); // 依註冊來源決定預設角色
+
+    return {
+      email,
+      username: params.username ?? email.split("@")[0], // 沒填就取 email 前半段
+      passwordHash: await hashPassword(params.password), // 密碼一律雜湊
+      roleId: role.id,
+      subscription: params.subscription ?? false, // 預設不訂閱
+    };
   }
-  return newUser;
 }
 ```
 
@@ -220,8 +224,6 @@ class UserService {
 ```
 
 沒有 Dao 的話，就把 `db.users.findOne(...)` 直接寫在 service 裡。
-
-### 略…
 
 ## 這樣做的好處是什麼？
 
