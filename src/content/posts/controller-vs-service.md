@@ -1,7 +1,8 @@
 ---
 title: "Controller 與 Service 的職責：程式碼該放哪一層？"
 pubDatetime: 2016-03-11T00:00:00+08:00
-description: "說明 controller 與 service 各自的責任：controller 負責格式檢查、權限檢查與 HTTP 回應，service 負責商業規則與資料庫存取，並以註冊與聊天室為例，說明這樣分層對重用與測試的好處。"
+modDatetime: 2026-12-24T18:00:00+08:00
+description: "說明 controller 與 service 各自的責任：controller 負責格式檢查、認證與 HTTP 回應，service 負責授權、商業規則與資料庫存取，並以註冊與聊天室為例，說明這樣分層對重用與測試的好處。"
 tags:
   - "後端"
   - "軟體架構"
@@ -15,7 +16,7 @@ controller 和 service 的職責，是最基本、卻也最容易搞混的分層
 
 ## controller 的責任
 
-controller 的責任主要包含：做基本格式檢查、API 權限檢查、決定 HTTP 回應與接 Error、只傳內容物給 service，並避免在 controller 實作商業邏輯。
+controller 的責任主要包含：做基本格式檢查、認證（確認呼叫者是誰）、決定 HTTP 回應與接 Error、只傳內容物給 service，並避免在 controller 實作商業邏輯。
 
 ### 輸入值格式檢查
 
@@ -27,11 +28,9 @@ controller 的責任主要包含：做基本格式檢查、API 權限檢查、�
 - `page`、`limit` 是數字且大於 0，`limit` 不能超過上限（例如 100）
 - `orderId` 符合 UUID 格式
 
-### API 權限檢查
+### API 認證檢查
 
-呼叫這個 API 的人，有沒有權利做這些行為。例如：
-
-- request header 的 `Authorization`：使用者是否已登入，例如是不是有效的 JWT Token
+確認呼叫這個 API 的人是誰，也就是使用者是否已登入，例如是不是有效的 JWT Token。token 放在 request header 的 `Authorization`：
 
 ```http
 GET /api/users/1 HTTP/1.1
@@ -41,36 +40,36 @@ Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIiwiZXhwI
 
 controller 要檢查的是：有沒有帶 `Authorization` header、格式是不是 `Bearer <token>`、簽章是否正確、是否已過期（`exp`）。沒有帶或驗證失敗，回 `401 Unauthorized`。
 
-- `GET /api/users/1`：查詢的 profile 是自己的，還是別人的
-- `POST /api/orders/{orderId}/cancel`：雖然訂單是本人的，但不代表本人有權限取消訂單，這可能是只有客服員工才能做的行為
+驗證通過後，把「目前是誰」（例如 `req.user`）交給 service。「這個人能不能做這件事」是授權，屬於商業規則，放在 service，見下面「權限規則」。
 
 ### 決定 HTTP 回應與接 Error
 
 - 決定使用者看到哪種畫面，以及可以得到多少資訊量
-- 根據情境回傳不同的頁面（`success_view` 或 `fail_view`），或指定 HTTP response code（例如 400、409、500）
+- 根據情境回傳不同的頁面（`success_view` 或 `fail_view`），或指定 HTTP response code（例如 400、403、404、409、500）
 - User table 有非常多欄位，就算 `GET /api/users/1` 成功，response body 也不該回傳 User 的全部欄位，需要過濾掉不必要的資訊（例如密碼雜湊）
 
-```js
-create : async(req,res) => {
-  try{
-    // 略...
-    if(product){
-      return res.view("success_view");
-    }else{
-      return res.view("fail_view");
+```ts
+async getUser(req: any, res: any) {
+  try {
+    const user = await this.userService.getById(req.params.id);
+    if (!user) {
+      return res.status(404).json({ message: "User not found" });
     }
-  } catch(e){
-    return res.serverError(e);
-  }
-},
 
+    // 只回傳需要的欄位，不回傳 passwordHash
+    const { id, email, username } = user;
+    return res.status(200).json({ data: { id, email, username } });
+  } catch (e) {
+    return res.status(500).json({ message: "Internal server error" });
+  }
+}
 ```
 
 ### 只傳內容物給 service
 
 呼叫 service 時，只傳內容物（Object Data 或簡單型別值）。除非牽涉到 session、cookie 或 request header 等特定邏輯，否則不應該把整個 `req` 物件直接傳給 service，這樣會讓測試變得困難，也不利於共用（例如未來從 HTTP 改接 Socket 時）。
 
-```js
+```ts
 OrderService.create(req); // (X)
 OrderService.create(req.order); // (O)
 ```
@@ -79,7 +78,7 @@ OrderService.create(req.order); // (O)
 
 註冊時要檢查 email 有沒有註冊過，這是商業邏輯。controller 直接呼叫 `authService.register(email, password)`，由 `AuthService` 內部去呼叫 `UserService.existsByEmail(email)`，而不是在 controller 裡自己先呼叫 `userService.existsByEmail(email)` 再決定要不要註冊。
 
-### 範例：註冊
+### 範例：註冊（controller）
 
 ```ts
 // AuthController：做基本格式檢查、只傳內容物給 service、決定 HTTP 回應與接 Error
@@ -121,53 +120,33 @@ class AuthController {
 
 (e.g. 寄信、訂單計算、與第三方平台溝通…)
 
-```js
-getServiceFee: async (user, order) => {
-  let isVip = await UserService.isVip(user);
+```ts
+async getShippingFee(user: User, order: Order) {
+  const isVip = await this.userService.isVip(user);
   if (order.paymentTotalAmount > 1000 || isVip) {
     return 0; // 免運
-  } else {
-    return 70;
   }
-};
+  return 70;
+}
 ```
 
-### 範例：註冊
+### 權限規則（授權）
+
+認證只確認「你是誰」，「你能不能做這件事」是授權，是商業規則的一部分。例如：
+
+- `GET /api/users/1`：查詢的 profile 是自己的，還是別人的
+- `POST /api/orders/{orderId}/cancel`：雖然訂單是本人的，但不代表本人有權限取消訂單，這可能是只有客服員工才能做的行為
+
+這些規則放在 service，而不是 controller。原因是不管請求從 HTTP 還是 Socket 進來，規則都應該一樣，放在 controller 的話，換一種傳輸協定就可能繞過去。
 
 ```ts
-// UserService：負責與使用者資料相關的查詢／建立（或呼叫 DAO）
-class UserService {
-  private users = new Set<string>(); // 模擬 DB
-
-  async existsByEmail(email: string): Promise<boolean> {
-    return this.users.has(email.toLowerCase());
+async cancel(orderId: string, operator: { id: string; role: "customer" | "staff" }) {
+  if (operator.role !== "staff") {
+    throw new Error("FORBIDDEN"); // controller 負責轉成 403
   }
 
-  async createUser(
-    email: string,
-    passwordHash: string
-  ): Promise<{ id: string; email: string }> {
-    const normalized = email.toLowerCase();
-    this.users.add(normalized);
-    return { id: String(this.users.size), email: normalized };
-  }
-}
-
-// AuthService：負責註冊流程，內部呼叫 UserService 檢查重複
-class AuthService {
-  constructor(private readonly userService: UserService) {}
-
-  async register(email: string, password: string) {
-    const exists = await this.userService.existsByEmail(email);
-    if (exists) {
-      throw new Error("EMAIL_ALREADY_REGISTERED");
-    }
-
-    const passwordHash = `hashed:${password}`; // 實務上請用 argon2 / bcrypt
-    const user = await this.userService.createUser(email, passwordHash);
-
-    return { id: user.id, email: user.email };
-  }
+  const order = await this.orderDao.findById(orderId);
+  // 取消訂單的流程…
 }
 ```
 
@@ -177,10 +156,7 @@ class AuthService {
 
 ```ts
 class UserService {
-  constructor(
-    private readonly userDao: UserDao,
-    private readonly roleService: RoleService
-  ) {}
+  constructor(private readonly roleService: RoleService) {}
 
   async buildNewUser(params: NewUserParams, source: "web" | "admin") {
     const email = params.email.toLowerCase(); // email 一律轉小寫
@@ -210,50 +186,78 @@ class UserDao {
     return db.users.findOne({ where: { email } });
   }
 
-  async create(user: { email: string; passwordHash: string }) {
+  async create(user: NewUser) {
     return db.users.create(user);
   }
 }
 
 // UserService：呼叫 Dao，並套用商業規則（例如 email 一律轉小寫）
 class UserService {
-  constructor(private readonly userDao: UserDao) {}
+  constructor(
+    private readonly userDao: UserDao,
+    private readonly roleService: RoleService
+  ) {}
 
   async existsByEmail(email: string) {
     const user = await this.userDao.findByEmail(email.toLowerCase());
     return user !== null;
+  }
+
+  async createUser(params: NewUserParams, source: "web" | "admin") {
+    const newUser = await this.buildNewUser(params, source); // 上一節的 buildNewUser
+    return this.userDao.create(newUser);
   }
 }
 ```
 
 沒有 Dao 的話，就把 `db.users.findOne(...)` 直接寫在 service 裡。
 
+### 範例：註冊（service）
+
+```ts
+// AuthService：負責註冊流程，內部呼叫 UserService
+class AuthService {
+  constructor(private readonly userService: UserService) {}
+
+  async register(email: string, password: string) {
+    const exists = await this.userService.existsByEmail(email);
+    if (exists) {
+      throw new Error("EMAIL_ALREADY_REGISTERED");
+    }
+
+    const user = await this.userService.createUser({ email, password }, "web");
+    return { id: user.id, email: user.email };
+  }
+}
+```
+
 ## 這樣做的好處是什麼？
 
 ### 職責分明，規則只放一個地方
 
-格式檢查和權限檢查放在 controller，商業規則放在 service，各做一次，不重複也不遺漏。
+認證和格式檢查放在 controller，授權和商業規則放在 service，各做一次，不重複也不遺漏。
 
 如果 controller 跟 service 都在做值的檢查，不但重工，還可能哪天兩邊都以為對方做了，結果根本沒人檢查，所以遊戲規則要先講好。
 
-想了解更多，可以看看 [Clean Code](http://www.books.com.tw/products/0010579897)。如果覺得 Clean Code 太厚，可以先看比較薄的 [Kent Beck 的實作模式](http://www.books.com.tw/products/0010611737)，裡面談的東西好像都可以馬上運用在工作中。
-
 ### 易於測試
 
-把 `req` 物件留在 controller 層級，寫 service 和 controller 的測試時，都會簡單很多。
+把 `req` 物件留在 controller 層級，寫 service 和 controller 的測試時，都會簡單很多。以下測試使用 Vitest，`vi.fn()` 是建立假的函式；如果你用的是 Jest，把 `vi` 換成 `jest` 即可。
 
-service 的測試不需要組出假的 request，直接傳 email 和 password 就好：
+service 的測試不需要組出假的 request，直接傳 email 和 password 就好，`UserService` 換成假的：
 
 ```ts
 describe("AuthService.register", () => {
   it("email 已註冊時丟出 EMAIL_ALREADY_REGISTERED", async () => {
-    const userService = new UserService();
-    await userService.createUser("a@example.com", "hashed:12345678");
-    const authService = new AuthService(userService);
+    const userService = {
+      existsByEmail: vi.fn().mockResolvedValue(true),
+      createUser: vi.fn(),
+    };
+    const authService = new AuthService(userService as any);
 
     await expect(
       authService.register("a@example.com", "12345678")
     ).rejects.toThrow("EMAIL_ALREADY_REGISTERED");
+    expect(userService.createUser).not.toHaveBeenCalled();
   });
 });
 ```
@@ -282,29 +286,12 @@ describe("AuthController.register", () => {
     expect(res.status).toHaveBeenCalledWith(400);
     expect(authService.register).not.toHaveBeenCalled();
   });
-
-  it("email 已註冊時回 409", async () => {
-    const authService = {
-      register: vi
-        .fn()
-        .mockRejectedValue(new Error("EMAIL_ALREADY_REGISTERED")),
-    };
-    const controller = new AuthController(authService as any);
-    const res = createMockResponse();
-
-    await controller.register(
-      { body: { email: "a@example.com", password: "12345678" } },
-      res
-    );
-
-    expect(res.status).toHaveBeenCalledWith(409);
-  });
 });
 ```
 
 ### 換傳輸協定不用重寫
 
-HTTP 只是其中一種傳輸協定。以聊天室的 `sendMessage` 為例，HTTP 和 Socket 都可以送訊息，兩種傳輸協定的處理方式不同，但「存訊息、廣播給房間」是同一件事，由 `chatService` 共用：
+HTTP 只是其中一種傳輸協定。以聊天室的 `sendMessage` 為例，HTTP 和 Socket 都可以送訊息，兩種傳輸協定的處理方式不同，但「是不是房間成員、存訊息、廣播給房間」是同一件事，由 `chatService` 共用：
 
 ```ts
 // HTTP controller：POST /api/rooms/:roomId/messages
@@ -324,13 +311,17 @@ async onSendMessage(socket, { roomId, text }) {
 }
 ```
 
-兩種傳輸協定各自檢查格式、決定怎麼回應（HTTP 回 status code，Socket 發 `error` 事件），`chatService.sendMessage` 完全不用改。
+兩種傳輸協定各自檢查格式、決定怎麼回應（HTTP 回 status code，Socket 發 `error` 事件），`chatService.sendMessage` 完全不用改。因為「是不是房間成員」的授權規則在 service 裡，Socket 也不會繞過它。
 
 ## 結論
 
 判斷程式該放哪裡，我現在會問自己：
 
-- 跟 HTTP 有關的（格式檢查、權限檢查、回應格式與 status code），放 controller。
-- 跟 HTTP 無關的（商業規則、資料庫存取、物件生成），放 service。
+- 跟 HTTP 有關的（格式檢查、認證、回應格式與 status code），放 controller。
+- 跟 HTTP 無關的（授權、商業規則、資料庫存取、物件生成），放 service。
 
 每個 Pattern 都是前輩為了解決問題而演變出來的，多讀一些，就可以少踩一些雷。多希望我能更早領悟這個道理。
+
+## 延伸閱讀
+
+想了解更多，可以看看 [Clean Code](http://www.books.com.tw/products/0010579897)。如果覺得 Clean Code 太厚，可以先看比較薄的 [Kent Beck 的實作模式](http://www.books.com.tw/products/0010611737)，裡面談的東西好像都可以馬上運用在工作中。
