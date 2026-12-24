@@ -2,7 +2,7 @@
 title: "Controller 與 Service 的職責：程式碼該放哪一層？"
 pubDatetime: 2016-03-11T00:00:00+08:00
 modDatetime: 2026-12-24T20:00:00+08:00
-description: "說明 controller 與 service 各自的責任：controller 負責格式檢查、認證與 HTTP 回應，service 負責商業規則與資料庫存取，並以註冊為例，說明這樣分層對重用與測試的好處。"
+description: "說明 controller 與 service 各自的責任：controller 負責格式檢查與 HTTP 回應，service 負責商業規則與資料庫存取，並以註冊為例，說明這樣分層對重用與測試的好處。"
 tags:
   - "軟體架構"
 ---
@@ -21,7 +21,7 @@ controller 和 service 的職責，是最基本、卻也最容易搞混的分層
 
 ## controller 的責任
 
-controller 的責任主要包含：做基本格式檢查、認證、決定 HTTP 回應與接 Error、只傳內容物給 service，並避免在 controller 實作商業邏輯。
+controller 的責任主要包含：做基本格式檢查、決定 HTTP 回應與接 Error、只傳內容物給 service，並避免在 controller 實作商業邏輯。
 
 ### 輸入值格式檢查
 
@@ -68,40 +68,6 @@ async onRegister(socket: any, payload: unknown) {
   const created = await this.authService.register(email, password);
   socket.emit("registered", created);
 }
-```
-
-### API 認證檢查
-
-確認呼叫這個 API 的人是誰，也就是使用者是否已登入，例如是不是有效的 JWT Token。token 放在 request header 的 `Authorization`：
-
-```http
-GET /api/users/1 HTTP/1.1
-Host: api.example.com
-Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIiwiZXhwIjoxNzY2NTY2ODAwfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c
-```
-
-這一步通常寫成 controller 之前的 middleware，要檢查的是：有沒有帶 `Authorization` header、格式是不是 `Bearer <token>`、簽章是否正確、是否已過期（`exp`）。沒有帶或驗證失敗，回 `401 Unauthorized`。
-
-驗證通過後，就知道「目前是誰」（例如 `request.user`）。
-
-middleware 不是 controller，它是請求進到 controller 之前先執行的函式。通過就呼叫 `next()` 交給下一步；不通過就直接回應，controller 完全不會執行。本文把兩者放在一起講，是因為它們都屬於 HTTP 入口，處理的都是跟 request、response 有關的事。以 Express 為例：
-
-```ts
-// middleware：只做認證
-function authenticate(request: any, response: any, next: () => void) {
-  try {
-    const token = request.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
-    request.user = verifyToken(token); // 檢查簽章和有沒有過期
-    next();
-  } catch {
-    response.status(401).end();
-  }
-}
-
-// 路由：先經過 middleware，通過才到 controller
-router.get("/api/users/:id", authenticate, (request, response) =>
-  userController.getUser(request, response)
-);
 ```
 
 ### 決定 HTTP 回應與接 Error
@@ -292,7 +258,7 @@ class AuthService {
 
 ### 職責分明，規則只放一個地方
 
-認證和格式檢查放在 controller，商業規則放在 service，各做一次，不重複也不遺漏。
+格式檢查放在 controller，商業規則放在 service，各做一次，不重複也不遺漏。
 
 如果 controller 跟 service 都在做值的檢查，就是重工。如果沒講好由誰做，則可能兩邊都以為對方做了，結果根本沒人檢查。所以遊戲規則要先講好。
 
@@ -350,9 +316,43 @@ describe("AuthController.register", () => {
 
 HTTP 只是其中一種傳輸協定。不把 request 傳給 service，那改接 Socket 時就可以直接共用。
 
+## 補充：API 認證檢查
+
+確認呼叫這個 API 的人是誰，也就是使用者是否已登入，例如是不是有效的 JWT Token。token 放在 request header 的 `Authorization`：
+
+```http
+GET /api/users/1 HTTP/1.1
+Host: api.example.com
+Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIiwiZXhwIjoxNzY2NTY2ODAwfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c
+```
+
+這一步通常寫成 controller 之前的 middleware，要檢查的是：有沒有帶 `Authorization` header、格式是不是 `Bearer <token>`、簽章是否正確、是否已過期（`exp`）。沒有帶或驗證失敗，回 `401 Unauthorized`。
+
+驗證通過後，就知道「目前是誰」（例如 `request.user`）。
+
+認證不是 controller 的工作。middleware 是請求進到 controller 之前先執行的函式，通過就呼叫 `next()` 交給下一步；不通過就直接回應，controller 完全不會執行。以 Express 為例：
+
+```ts
+// middleware：只做認證
+function authenticate(request: any, response: any, next: () => void) {
+  try {
+    const token = request.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
+    request.user = verifyToken(token); // 檢查簽章和有沒有過期
+    next();
+  } catch {
+    response.status(401).end();
+  }
+}
+
+// 路由：先經過 middleware，通過才到 controller
+router.get("/api/users/:id", authenticate, (request, response) =>
+  userController.getUser(request, response)
+);
+```
+
 ## 完整可執行範例
 
-上面的範例是片段。下面這個檔案包含註冊的 controller、service、Dao 和測試，資料庫和外部套件用假的代替，可以直接執行。需要 Node.js 22.12 以上：
+上面的範例是片段。下面這個檔案包含註冊的 controller、service、Dao、認證 middleware 和測試，資料庫和外部套件用假的代替，可以直接執行。需要 Node.js 22.12 以上：
 
 ```bash
 npm init -y
@@ -674,7 +674,8 @@ describe("authenticate middleware", () => {
 
 判斷程式該放哪裡，我現在會問自己：
 
-- 跟入口有關的（格式檢查、認證、回應格式與 status code），放 controller。
+- 跟入口有關的（格式檢查、回應格式與 status code），放 controller。
+- 認證放在 controller 之前的 middleware。
 - 跟入口無關的（商業規則、資料庫存取、物件生成），放 service。
 - 授權：原則上 service 方法只有一個地方呼叫就放 controller，有多個地方呼叫就放 service。
 
