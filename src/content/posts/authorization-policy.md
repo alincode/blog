@@ -111,24 +111,6 @@ async cancel(orderId: string, operator: Operator) {
 
 「已出貨的訂單不能取消」跟誰操作無關，客服也不能取消，是商業規則，留在 service，通常回 `409`。這種不要放進 policy。
 
-## 什麼時候不需要 policy
-
-抽成 policy 是很乾淨的寫法，但只有一個入口、規則又簡單時，就是過度設計了。我傾向只有規則真的很複雜，帶來的價值超過維護成本，才採用。
-
-切分本身也有代價。看一個 `cancel` 要跳 service、policy、`authorize` 三個檔案，很容易漏看其中一層的條件。
-
-漏掉的部分不要靠人眼記得，靠測試補。特別是「不該通過」的情況：
-
-```ts
-it("一般客戶不能取消訂單", async () => {
-  const operator = { id: "1", role: "customer" as const };
-
-  await expect(orderService.cancel("order-1", operator)).rejects.toThrow(
-    "FORBIDDEN"
-  );
-});
-```
-
 ## 完整可執行範例
 
 上面的範例是片段。下面這個檔案包含policy、authorize、service 和測試，資料庫和外部套件用假的代替，可以直接執行。需要 Node.js 22.12 以上：
@@ -233,5 +215,21 @@ describe("商業規則", () => {
 </details>
 
 ## 結論
+
+抽成 policy 是很乾淨的寫法，但只有一個入口、規則又簡單時，就是過度設計了。我傾向只有規則真的很複雜，帶來的價值超過維護成本，才採用。
+
+切分本身也有代價。看一個 `cancel` 要跳 service、policy、`authorize` 三個檔案，很容易漏看其中一層的條件。
+
+漏掉的部分不要靠人眼記得，靠測試補。特別是「不該通過」的情況：
+
+```ts
+it("一般客戶不能取消訂單", async () => {
+  const operator = { id: "1", role: "customer" as const };
+
+  await expect(orderService.cancel("order-1", operator)).rejects.toThrow(
+    "FORBIDDEN"
+  );
+});
+```
 
 切分是為了更好維護，但切到看不完整、上下文斷裂，就本末倒置了。

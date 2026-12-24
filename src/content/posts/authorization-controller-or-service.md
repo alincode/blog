@@ -323,6 +323,6 @@ describe("情境二：兩個入口共用 service 的授權", () => {
 
 ## 結論
 
-只有 HTTP 就放 controller，有多個入口就放 service。沒有絕對的對錯，重點是團隊要有一致的約定。
+只有單一個入口（例如 HTTP），就放 controller，有多個入口就放 service。沒有絕對的對錯，只是設計架構上的取捨，畢竟每個方案都有優點跟缺點。
 
 當同一條規則開始重複出現，下一個問題就是[規則該寫在哪](/blog/posts/authorization-policy/)。
