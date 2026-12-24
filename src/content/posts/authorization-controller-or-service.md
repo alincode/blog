@@ -63,7 +63,37 @@ io.use((socket, next) => {
 - **API 存取檢查**：這個 API 能被誰呼叫。例如 `GET /api/orders/{orderId}` 只能查自己的訂單。
 - **業務授權**：這個人能不能做這項業務動作。例如客戶只能取消自己的訂單，客服可以取消任何人的。
 
-這兩個例子都要先查出訂單是誰的，那卻有兩套判斷檢查規則，那該在 controller 檢查，還是交給 service 檢查？這就是讓人猶豫的地方。
+這兩個例子都要先查出訂單是誰的，卻是兩套不同的檢查規則，那該在 controller 檢查，還是交給 service？這就是讓人猶豫的地方。
+
+```ts
+// 查訂單：只有本人
+const canView = order.userId === user.id;
+
+// 取消訂單：本人或客服
+const canCancel = user.role === "staff" || order.userId === user.id;
+```
+
+寫在 controller 的版本見[情境一](#情境一只有一個-http-入口)，交給 service 的話長這樣：
+
+```ts
+// orderService
+async getOrder(orderId: string, currentUser: User) {
+  const order = await this.orderDao.findById(orderId);
+  if (!order) throw new Error("ORDER_NOT_FOUND");
+  if (order.userId !== currentUser.id) throw new Error("FORBIDDEN");
+  return order;
+}
+
+async cancelOrder(orderId: string, currentUser: User) {
+  const order = await this.orderDao.findById(orderId);
+  if (!order) throw new Error("ORDER_NOT_FOUND");
+
+  const isOwner = order.userId === currentUser.id;
+  if (currentUser.role !== "staff" && !isOwner) throw new Error("FORBIDDEN");
+  if (order.status === "shipped") throw new Error("ORDER_ALREADY_SHIPPED");
+  // 取消訂單的流程…
+}
+```
 
 我的判斷方式是先看：**這個系統有幾個入口？**
 
@@ -251,6 +281,32 @@ class OrderService {
   }
 }
 
+// ---- 同樣的兩套規則，改放在 service ----
+class OrderServiceWithAuth {
+  constructor(
+    private readonly orderDao: {
+      findById(id: string): Promise<Order | undefined>;
+    }
+  ) {}
+
+  async getOrder(orderId: string, currentUser: User) {
+    const order = await this.orderDao.findById(orderId);
+    if (!order) throw new Error("ORDER_NOT_FOUND");
+    if (order.userId !== currentUser.id) throw new Error("FORBIDDEN");
+    return order;
+  }
+
+  async cancelOrder(orderId: string, currentUser: User) {
+    const order = await this.orderDao.findById(orderId);
+    if (!order) throw new Error("ORDER_NOT_FOUND");
+
+    const isOwner = order.userId === currentUser.id;
+    if (currentUser.role !== "staff" && !isOwner) throw new Error("FORBIDDEN");
+    if (order.status === "shipped") throw new Error("ORDER_ALREADY_SHIPPED");
+    return { ...order, status: "cancelled" };
+  }
+}
+
 // ---- 情境二：HTTP 和 Socket，認證各自做，授權放 service ----
 function authenticate(request: any, response: any, next: () => void) {
   try {
@@ -349,6 +405,29 @@ describe("情境一：授權放 controller", () => {
       await controller.cancelOrder(call(tokens[token], "c"), response);
       expect(response.status).toHaveBeenCalledWith(409);
     }
+  });
+});
+
+describe("授權放 service", () => {
+  const orders: Order[] = [{ id: "a", userId: "1", status: "paid" }];
+  const orderService = new OrderServiceWithAuth({
+    findById: async (id: string) => orders.find(order => order.id === id),
+  });
+  const stranger: User = { id: "9", role: "customer" };
+
+  it("查訂單只有本人，取消訂單本人或客服", async () => {
+    await expect(orderService.getOrder("a", stranger)).rejects.toThrow(
+      "FORBIDDEN"
+    );
+    await expect(
+      orderService.getOrder("a", tokens["staff-token"])
+    ).rejects.toThrow("FORBIDDEN");
+    await expect(orderService.cancelOrder("a", stranger)).rejects.toThrow(
+      "FORBIDDEN"
+    );
+    await expect(
+      orderService.cancelOrder("a", tokens["staff-token"])
+    ).resolves.toMatchObject({ status: "cancelled" });
   });
 });
 
