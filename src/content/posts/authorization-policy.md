@@ -14,7 +14,7 @@ tags:
 
 我原本以為抽成 policy 是有別於放在 controller 或放在 service 的另一種做法。後來才想通，這是兩個不同的問題：
 
-- **在哪裡檢查**：controller 還是 service，看有幾個入口。
+- **在哪裡檢查**：controller 還是 service，看 service 方法有幾個地方呼叫。
 - **規則寫在哪**：直接寫 `if`，還是抽出來。
 
 規則抽成 policy 之後，還是要有人呼叫它，呼叫的人一樣是 controller 或 service。
