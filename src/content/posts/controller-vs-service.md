@@ -84,10 +84,6 @@ Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIiwiZXhwI
 
 驗證通過後，就知道「目前是誰」（例如 `request.user`）。
 
-### 授權檢查
-
-認證之後還有授權：「這個人能不能做這件事」。它該放 controller 還是 service，要看 service 方法有幾個地方呼叫，內容比較多，另外寫在[授權檢查該放 Controller 還是 Service？](/blog/posts/authorization-controller-or-service/)。
-
 ### 決定 HTTP 回應與接 Error
 
 - 決定使用者看到哪種畫面，以及可以得到多少資訊量
