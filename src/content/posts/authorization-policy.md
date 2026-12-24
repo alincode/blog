@@ -65,34 +65,34 @@ if (currentUser.role !== "staff" && !isOwner) throw new Error("FORBIDDEN");
 「只有客服可以退款」。條件只有一個，也只有退款這個地方會用到：
 
 ```ts
-async refund(orderId: string, operator: Operator) {
-  if (operator.role !== "staff") throw new Error("FORBIDDEN");
+async refund(orderId: string, currentUser: User) {
+  if (currentUser.role !== "staff") throw new Error("FORBIDDEN");
   // 退款的流程…
 }
 ```
 
-規則和用它的程式放在一起，一眼就看完了。
+規則和用它的程式放在一起，一眼就看完了。這裡寫在 service，放 controller 也一樣，這篇只談規則怎麼寫。
 
 ### 抽成一個函式
 
 「本人或客服可以取消訂單」也很簡單，但取消訂單、批次取消、查詢訂單時回傳的 `canCancel` 都會用到。改的時候漏掉一處，就會出現「按鈕看得到、按下去卻 403」。這時抽成一個函式就夠了：
 
 ```ts
-const canCancelOrder = (operator: Operator, order: Order) =>
-  operator.role === "staff" || order.userId === operator.id;
+const canCancelOrder = (currentUser: User, order: Order) =>
+  currentUser.role === "staff" || order.userId === currentUser.id;
 
 // 取消訂單
-if (!canCancelOrder(operator, order)) throw new Error("FORBIDDEN");
+if (!canCancelOrder(currentUser, order)) throw new Error("FORBIDDEN");
 
 // 批次取消：有一筆不能取消，整批都擋下
-if (!orders.every(order => canCancelOrder(operator, order))) {
+if (!orders.every(order => canCancelOrder(currentUser, order))) {
   throw new Error("FORBIDDEN");
 }
 
 // 查詢訂單：有權限，而且還沒出貨，前端才顯示取消按鈕
 return {
   ...order,
-  canCancel: canCancelOrder(operator, order) && order.status !== "shipped",
+  canCancel: canCancelOrder(currentUser, order) && order.status !== "shipped",
 };
 ```
 
@@ -117,19 +117,19 @@ src/
 
 ```ts
 // types.ts
-export type Operator = { id: string; role: "customer" | "staff" };
+export type User = { id: string; role: "customer" | "staff" };
 export type Order = { id: string; userId: string; status: "paid" | "shipped" };
-export const isStaff = (operator: Operator) => operator.role === "staff";
+export const isStaff = (currentUser: User) => currentUser.role === "staff";
 ```
 
 ```ts
 // order.policy.ts
-import { isStaff, type Operator, type Order } from "./types";
+import { isStaff, type User, type Order } from "./types";
 
-const isOwner = (operator: Operator, order: Order) =>
-  order.userId === operator.id;
-const isOwnerOrStaff = (operator: Operator, order: Order) =>
-  isStaff(operator) || isOwner(operator, order);
+const isOwner = (currentUser: User, order: Order) =>
+  order.userId === currentUser.id;
+const isOwnerOrStaff = (currentUser: User, order: Order) =>
+  isStaff(currentUser) || isOwner(currentUser, order);
 
 export const orderPolicy = {
   view: isOwnerOrStaff, // 本人或客服
@@ -143,11 +143,11 @@ export const orderPolicy = {
 
 ```ts
 // user.policy.ts
-import { isStaff, type Operator } from "./types";
+import { isStaff, type User } from "./types";
 
 export const userPolicy = {
-  viewProfile: (operator: Operator, userId: string) =>
-    isStaff(operator) || operator.id === userId,
+  viewProfile: (currentUser: User, userId: string) =>
+    isStaff(currentUser) || currentUser.id === userId,
 };
 ```
 
@@ -164,11 +164,11 @@ service 呼叫：
 
 ```ts
 // order.service.ts
-async cancel(orderId: string, operator: Operator) {
+async cancel(orderId: string, currentUser: User) {
   const order = await this.orderDao.findById(orderId);
   if (!order) throw new Error("ORDER_NOT_FOUND");
 
-  authorize(orderPolicy.cancel(operator, order)); // 授權：你能不能做
+  authorize(orderPolicy.cancel(currentUser, order)); // 授權：你能不能做
   if (order.status === "shipped") {
     throw new Error("ORDER_ALREADY_SHIPPED"); // 商業規則：現在能不能做
   }
@@ -204,15 +204,15 @@ npx vitest run
 import { describe, expect, it, vi } from "vitest";
 
 // ---- types.ts ----
-type Operator = { id: string; role: "customer" | "staff" };
+type User = { id: string; role: "customer" | "staff" };
 type Order = { id: string; userId: string; status: "paid" | "shipped" };
-const isStaff = (operator: Operator) => operator.role === "staff";
+const isStaff = (currentUser: User) => currentUser.role === "staff";
 
 // ---- order.policy.ts ----
-const isOwner = (operator: Operator, order: Order) =>
-  order.userId === operator.id;
-const isOwnerOrStaff = (operator: Operator, order: Order) =>
-  isStaff(operator) || isOwner(operator, order);
+const isOwner = (currentUser: User, order: Order) =>
+  order.userId === currentUser.id;
+const isOwnerOrStaff = (currentUser: User, order: Order) =>
+  isStaff(currentUser) || isOwner(currentUser, order);
 
 const orderPolicy = {
   view: isOwnerOrStaff,
@@ -223,8 +223,8 @@ const orderPolicy = {
 
 // ---- user.policy.ts ----
 const userPolicy = {
-  viewProfile: (operator: Operator, userId: string) =>
-    isStaff(operator) || operator.id === userId,
+  viewProfile: (currentUser: User, userId: string) =>
+    isStaff(currentUser) || currentUser.id === userId,
 };
 
 // ---- authorize.ts ----
@@ -240,11 +240,11 @@ class OrderService {
     }
   ) {}
 
-  async cancel(orderId: string, operator: Operator) {
+  async cancel(orderId: string, currentUser: User) {
     const order = await this.orderDao.findById(orderId);
     if (!order) throw new Error("ORDER_NOT_FOUND");
 
-    authorize(orderPolicy.cancel(operator, order));
+    authorize(orderPolicy.cancel(currentUser, order));
     if (order.status === "shipped") {
       throw new Error("ORDER_ALREADY_SHIPPED");
     }
@@ -253,25 +253,25 @@ class OrderService {
 }
 
 // ---- 直接寫 if ----
-async function refund(orderId: string, operator: Operator) {
-  if (operator.role !== "staff") throw new Error("FORBIDDEN");
+async function refund(orderId: string, currentUser: User) {
+  if (currentUser.role !== "staff") throw new Error("FORBIDDEN");
   return { orderId, status: "refunded" };
 }
 
 // ---- 抽成一個函式 ----
-const canCancelOrder = (operator: Operator, order: Order) =>
-  operator.role === "staff" || order.userId === operator.id;
+const canCancelOrder = (currentUser: User, order: Order) =>
+  currentUser.role === "staff" || order.userId === currentUser.id;
 
-function cancelMany(operator: Operator, orders: Order[]) {
-  if (!orders.every(order => canCancelOrder(operator, order))) {
+function cancelMany(currentUser: User, orders: Order[]) {
+  if (!orders.every(order => canCancelOrder(currentUser, order))) {
     throw new Error("FORBIDDEN");
   }
   return orders.map(order => order.id);
 }
 
-const getDetail = (operator: Operator, order: Order) => ({
+const getDetail = (currentUser: User, order: Order) => ({
   ...order,
-  canCancel: canCancelOrder(operator, order) && order.status !== "shipped",
+  canCancel: canCancelOrder(currentUser, order) && order.status !== "shipped",
 });
 
 // ---- 測試 ----
@@ -283,9 +283,9 @@ const orderDao = {
   findById: vi.fn(async (id: string) => orders.find(order => order.id === id)),
 };
 const orderService = new OrderService(orderDao);
-const customer: Operator = { id: "1", role: "customer" };
-const stranger: Operator = { id: "9", role: "customer" };
-const staff: Operator = { id: "2", role: "staff" };
+const customer: User = { id: "1", role: "customer" };
+const stranger: User = { id: "9", role: "customer" };
+const staff: User = { id: "2", role: "staff" };
 
 describe("直接寫 if", () => {
   it("只有客服可以退款", async () => {
@@ -369,21 +369,19 @@ describe("商業規則", () => {
 
 抽成 policy 是很乾淨的寫法，但規則簡單時，就是過度拆解了。我傾向規則複雜，或同一資源的動作很多時，才採用。
 
-切分本身也有代價。看一個 `cancel` 要跳 service、policy、`authorize` 三個檔案，很容易漏看其中一層的條件，所以測試涵蓋範圍一定要足。特別是「不該通過」的情況：
+切分本身也有代價。像上面的 `cancel`，要跳 service、policy、`authorize` 三個檔案才看得完條件，很容易漏看其中一層，所以測試涵蓋範圍一定要足。特別是「不該通過」的情況：
 
 ```ts
 it("客戶不能取消別人的訂單", async () => {
-  const operator = { id: "9", role: "customer" as const };
+  const currentUser = { id: "9", role: "customer" as const };
 
-  await expect(orderService.cancel("order-1", operator)).rejects.toThrow(
+  await expect(orderService.cancel("order-1", currentUser)).rejects.toThrow(
     "FORBIDDEN"
   );
 });
 ```
 
-拆分目的是讓程式碼好讀、好改、好維護。像上面的 `cancel` 要跳三個檔案才看得完條件，如果規則很簡單，就是切得太碎，認知負擔反而增加。
-
-拆分的邊界應該基於『高內聚』與『語意完整性』，而不是為了拆而拆。
+拆分目的是讓程式碼好讀、好改、好維護。如果規則很簡單還硬拆，就是切得太碎，認知負擔反而增加。拆分的邊界應該基於『高內聚』與『語意完整性』，而不是為了拆而拆。
 
 ## 參考資料
 
