@@ -16,7 +16,7 @@ controller 和 service 的職責，是最基本、卻也最容易搞混的分層
 
 ## controller 的責任
 
-controller 的責任主要包含：做基本格式檢查、認證（確認呼叫者是誰）、決定 HTTP 回應與接 Error、只傳內容物給 service，並避免在 controller 實作商業邏輯。
+controller 的責任主要包含：做基本格式檢查、認證與 API 存取檢查、決定 HTTP 回應與接 Error、只傳內容物給 service，並避免在 controller 實作商業邏輯。
 
 ### 輸入值格式檢查
 
@@ -28,7 +28,7 @@ controller 的責任主要包含：做基本格式檢查、認證（確認呼叫
 - `page`、`limit` 是數字且大於 0，`limit` 不能超過上限（例如 100）
 - `orderId` 符合 UUID 格式
 
-### API 認證檢查
+### API 認證與存取檢查
 
 確認呼叫這個 API 的人是誰，也就是使用者是否已登入，例如是不是有效的 JWT Token。token 放在 request header 的 `Authorization`：
 
@@ -40,7 +40,15 @@ Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIiwiZXhwI
 
 controller 要檢查的是：有沒有帶 `Authorization` header、格式是不是 `Bearer <token>`、簽章是否正確、是否已過期（`exp`）。沒有帶或驗證失敗，回 `401 Unauthorized`。
 
-驗證通過後，把「目前是誰」（例如 `req.user`）交給 service。「這個人能不能做這件事」是授權，屬於商業規則，放在 service，見下面「權限規則」。
+驗證通過後，就知道「目前是誰」（例如 `req.user`）。接著可以做「這個 API 能被誰呼叫」的存取檢查，例如 `GET /api/users/1` 查詢的 profile 是自己的，還是別人的：
+
+```ts
+if (req.user.id !== req.params.id) {
+  return res.status(403).json({ message: "Forbidden" });
+}
+```
+
+這類檢查只需要 token 和 URL 參數就能判斷，不涉及業務規則，放在 controller（或 middleware）。至於「這個人能不能做這項業務動作」，屬於商業規則，放在 service，見下面「權限規則」。
 
 ### 決定 HTTP 回應與接 Error
 
@@ -132,12 +140,9 @@ async getShippingFee(user: User, order: Order) {
 
 ### 權限規則（授權）
 
-認證只確認「你是誰」，「你能不能做這件事」是授權，是商業規則的一部分。例如：
+認證只確認「你是誰」，「你能不能做這項業務動作」是授權，是商業規則的一部分。例如 `POST /api/orders/{orderId}/cancel`：雖然訂單是本人的，但不代表本人有權限取消訂單，這可能是只有客服員工才能做的行為。
 
-- `GET /api/users/1`：查詢的 profile 是自己的，還是別人的
-- `POST /api/orders/{orderId}/cancel`：雖然訂單是本人的，但不代表本人有權限取消訂單，這可能是只有客服員工才能做的行為
-
-這些規則放在 service，而不是 controller。原因是不管請求從 HTTP 還是 Socket 進來，規則都應該一樣，放在 controller 的話，換一種傳輸協定就可能繞過去。
+這類規則放在 service，而不是 controller。原因是不管請求從 HTTP 還是 Socket 進來，規則都應該一樣，放在 controller 的話，換一種傳輸協定就可能繞過去。
 
 ```ts
 async cancel(orderId: string, operator: { id: string; role: "customer" | "staff" }) {
@@ -235,7 +240,7 @@ class AuthService {
 
 ### 職責分明，規則只放一個地方
 
-認證和格式檢查放在 controller，授權和商業規則放在 service，各做一次，不重複也不遺漏。
+認證、存取檢查和格式檢查放在 controller，業務授權和商業規則放在 service，各做一次，不重複也不遺漏。
 
 如果 controller 跟 service 都在做值的檢查，不但重工，還可能哪天兩邊都以為對方做了，結果根本沒人檢查，所以遊戲規則要先講好。
 
@@ -317,8 +322,8 @@ async onSendMessage(socket, { roomId, text }) {
 
 判斷程式該放哪裡，我現在會問自己：
 
-- 跟 HTTP 有關的（格式檢查、認證、回應格式與 status code），放 controller。
-- 跟 HTTP 無關的（授權、商業規則、資料庫存取、物件生成），放 service。
+- 跟 HTTP 有關的（格式檢查、認證與 API 存取檢查、回應格式與 status code），放 controller。
+- 跟 HTTP 無關的（業務動作的授權、商業規則、資料庫存取、物件生成），放 service。
 
 每個 Pattern 都是前輩為了解決問題而演變出來的，多讀一些，就可以少踩一些雷。多希望我能更早領悟這個道理。
 
