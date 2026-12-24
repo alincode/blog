@@ -12,14 +12,33 @@ tags:
 
 ## controller 的責任
 
-### 做值的檢查
+controller 的責任主要包含：做基本格式檢查、API 權限檢查、決定 HTTP 回應與接 Error、只傳內容物給 service，並避免在 controller 實作商業邏輯。
 
-- xxx != null
-- xxx > 0
+### 輸入值格式檢查
 
-這裡指的是格式檢查（有沒有填、型別對不對）。庫存夠不夠、有沒有權限下單這類商業規則的檢查，屬於 service 的責任。
+確認參數有沒有填、型別對不對、格式合不合理，不需要查資料庫就能判斷的，都屬於這一類。例如：
 
-### 決定走哪個 view 或 response http code，接 Error
+- `email` 必填、是字串、包含 `@`
+- `password` 必填、是字串、長度至少 8 個字
+- `quantity` 是正整數（`Number.isInteger(quantity) && quantity > 0`）
+- `page`、`limit` 是數字且大於 0，`limit` 不能超過上限（例如 100）
+- `orderId` 符合 UUID 格式
+
+庫存夠不夠、email 有沒有註冊過這類要查資料才知道的規則，屬於商業規則，要交給 service。
+
+### API 權限檢查
+
+呼叫這個 API 的人，有沒有權利做這些行為。例如：
+
+- request header 的 `Authorization`：使用者是否已登入，例如是不是有效的 JWT Token
+- `GET /api/users/1`：查詢的 profile 是自己的，還是別人的
+- `POST /api/orders/{orderId}/cancel`：雖然訂單是本人的，但不代表本人有權限取消訂單，這可能是只有客服員工才能做的行為
+
+### 決定 HTTP 回應與接 Error
+
+- 決定使用者看到哪種畫面，以及可以得到多少資訊量
+- 根據情境回傳不同的頁面（`success_view` 或 `fail_view`），或指定 HTTP response code（例如 400、409、500）
+- User table 有非常多欄位，就算 `GET /api/users/1` 成功，response body 也不該回傳 User 的全部欄位，需要過濾掉不必要的資訊（例如密碼雜湊）
 
 ```
 create : async(req,res) => {
@@ -37,13 +56,78 @@ create : async(req,res) => {
 
 ```
 
-### 呼叫 service
+### 只傳內容物給 service
 
-並只傳內容物(Object Data 或 簡單型別值) 給 service。除了一些特例，牽涉到 session、cookie、request header 特定的邏輯，但大多遇到的情況都不需要，誤用居多。
+呼叫 service 時，只傳內容物（Object Data 或簡單型別值）。除非牽涉到 session、cookie 或 request header 等特定邏輯，否則不應該把整個 `req` 物件直接傳給 service，這樣會讓測試變得困難，也不利於共用（例如未來從 HTTP 改接 Socket 時）。
 
 ```
 OrderService.create(req); // (X)
 OrderService.create(req.order); // (O)
+```
+
+### 避免在 controller 實作商業邏輯
+
+註冊時要檢查 email 有沒有註冊過，這是商業邏輯。controller 直接呼叫 `authService.register(email, password)`，由 `AuthService` 內部去呼叫 `UserService.existsByEmail(email)`，而不是在 controller 裡自己先呼叫 `userService.existsByEmail(email)` 再決定要不要註冊。
+
+### 完整範例：註冊
+
+```
+// 1. UserService：負責與使用者資料相關的查詢／建立（或呼叫 DAO）
+class UserService {
+  private users = new Set<string>(); // 模擬 DB
+
+  async existsByEmail(email: string): Promise<boolean> {
+    return this.users.has(email.toLowerCase());
+  }
+
+  async createUser(email: string, passwordHash: string): Promise<{ id: string; email: string }> {
+    const normalized = email.toLowerCase();
+    this.users.add(normalized);
+    return { id: String(this.users.size), email: normalized };
+  }
+}
+
+// 2. AuthService：負責註冊流程，內部呼叫 UserService 檢查重複
+class AuthService {
+  constructor(private readonly userService: UserService) {}
+
+  async register(email: string, password: string) {
+    const exists = await this.userService.existsByEmail(email);
+    if (exists) {
+      throw new Error("EMAIL_ALREADY_REGISTERED");
+    }
+
+    const passwordHash = `hashed:${password}`; // 實務上請用 argon2 / bcrypt
+    const user = await this.userService.createUser(email, passwordHash);
+
+    return { id: user.id, email: user.email };
+  }
+}
+
+// 3. AuthController：做基本格式檢查、只傳內容物給 service、決定 HTTP 回應與接 Error
+class AuthController {
+  constructor(private readonly authService: AuthService) {}
+
+  async register(req: any, res: any) {
+    const { email, password } = req.body ?? {};
+
+    // 格式檢查（有沒有填、型別、基本格式）
+    if (typeof email !== "string" || !email.includes("@") || typeof password !== "string" || password.length < 8) {
+      return res.status(400).json({ message: "Invalid email or password format" });
+    }
+
+    try {
+      // 只傳 email、password，不傳 req
+      const created = await this.authService.register(email, password);
+      return res.status(201).json({ data: created });
+    } catch (e: any) {
+      if (e?.message === "EMAIL_ALREADY_REGISTERED") {
+        return res.status(409).json({ message: "Email already registered" });
+      }
+      return res.status(500).json({ message: "Internal server error" });
+    }
+  }
+}
 ```
 
 ## service 的責任
