@@ -63,6 +63,8 @@ io.use((socket, next) => {
 - **API 存取檢查**：這個 API 能被誰呼叫。例如 `GET /api/orders/{orderId}` 只能查自己的訂單。
 - **業務授權**：這個人能不能做這項業務動作。例如取消訂單時，客戶只能取消自己的訂單，客服可以取消任何人的。
 
+但「是自己的訂單」不代表一定能取消，例如賣家已經出貨了。這跟誰操作無關，是商業規則，留在 service 檢查，失敗回 `409 Conflict`。
+
 這兩個例子都要先查出訂單是誰的，才能判斷。
 
 我的判斷方式是先看：**這個系統有幾個入口？**
@@ -95,8 +97,15 @@ async cancelOrder(request, response) {
     return response.status(403).json({ message: "Forbidden" });
   }
 
-  await this.orderService.cancel(order.id);
-  return response.status(204).end();
+  try {
+    await this.orderService.cancel(order.id); // 已出貨時 service 會丟出錯誤
+    return response.status(204).end();
+  } catch (error) {
+    if (error.message === "ORDER_ALREADY_SHIPPED") {
+      return response.status(409).json({ message: "Order already shipped" });
+    }
+    return response.status(500).json({ message: "Internal server error" });
+  }
 }
 ```
 
@@ -216,8 +225,31 @@ class OrderController {
       return response.status(403).json({ message: "Forbidden" });
     }
 
-    await this.orderService.cancel(order.id);
-    return response.status(204).end();
+    try {
+      await this.orderService.cancel(order.id);
+      return response.status(204).end();
+    } catch (error: any) {
+      if (error.message === "ORDER_ALREADY_SHIPPED") {
+        return response.status(409).json({ message: "Order already shipped" });
+      }
+      return response.status(500).json({ message: "Internal server error" });
+    }
+  }
+}
+
+// 商業規則：不管誰操作，已出貨的訂單都不能取消
+class OrderService {
+  constructor(private readonly orders: Order[]) {}
+
+  async getById(id: string) {
+    return this.orders.find(order => order.id === id);
+  }
+
+  async cancel(id: string) {
+    const order = await this.getById(id);
+    if (order?.status === "shipped") {
+      throw new Error("ORDER_ALREADY_SHIPPED");
+    }
   }
 }
 
@@ -269,11 +301,13 @@ describe("情境一：授權放 controller", () => {
   const orders: Order[] = [
     { id: "a", userId: "1", status: "paid" },
     { id: "b", userId: "9", status: "paid" },
+    { id: "c", userId: "1", status: "shipped" },
   ];
-  const createOrderService = () => ({
-    getById: async (id: string) => orders.find(order => order.id === id),
-    cancel: vi.fn(async (_id: string) => {}),
-  });
+  const createOrderService = () => {
+    const orderService = new OrderService(orders);
+    vi.spyOn(orderService, "cancel");
+    return orderService;
+  };
   const call = (user: User, orderId: string) => ({
     user,
     params: { orderId },
@@ -307,6 +341,16 @@ describe("情境一：授權放 controller", () => {
     const staff = createMockResponse();
     await controller.cancelOrder(call(tokens["staff-token"], "b"), staff);
     expect(staff.status).toHaveBeenCalledWith(204);
+  });
+
+  it("已出貨的訂單，本人和客服都不能取消", async () => {
+    const controller = new OrderController(createOrderService());
+
+    for (const token of ["may-token", "staff-token"]) {
+      const response = createMockResponse();
+      await controller.cancelOrder(call(tokens[token], "c"), response);
+      expect(response.status).toHaveBeenCalledWith(409);
+    }
   });
 });
 
