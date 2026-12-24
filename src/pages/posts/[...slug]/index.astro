@@ -136,6 +136,15 @@ const ogImage = ogImageUrl
         預估閱讀 {readingMinutes} 分鐘
       </span>
       <span
+        id="post-views"
+        class="text-muted-foreground hidden items-center gap-2 text-base"
+      >
+        <span aria-hidden="true">|</span>
+        <span>
+          <span id="post-views-count"></span> 次瀏覽
+        </span>
+      </span>
+      <span
         aria-hidden="true"
         class:list={[
           "text-muted-foreground max-sm:hidden",
@@ -665,4 +674,23 @@ const ogImage = ogImageUrl
   document.addEventListener("astro:after-swap", () =>
     window.scrollTo({ left: 0, top: 0, behavior: "instant" })
   );
+</script>
+
+<script>
+  document.addEventListener("astro:page-load", async () => {
+    const views = document.getElementById("post-views");
+    const count = document.getElementById("post-views-count");
+    if (!views || !count) return;
+
+    const path = encodeURIComponent(location.pathname);
+    const res = await fetch(
+      `https://alincode.goatcounter.com/counter/${path}.json`
+    ).catch(() => null);
+    if (!res?.ok) return;
+
+    const data = await res.json();
+    count.textContent = data.count;
+    views.classList.remove("hidden");
+    views.classList.add("flex");
+  });
 </script>
