@@ -2,6 +2,7 @@
 title: "過度設計"
 pubDatetime: 2016-05-07T00:00:00+08:00
 description: "在一個目前維護的專案中，看到一個相依性很高的 code，似乎是一個很棒的例子說明過度設計這件事。 撰寫者的美意 是讓 controller 內，只有一行就可以發"
+draft: true
 tags:
   - "bad smell"
 ---

@@ -2,6 +2,7 @@
 title: "git format-patch"
 pubDatetime: 2016-03-09T00:00:00+08:00
 description: "之前在公司都是做產品，只有一個 repo，不過現在不只維護一個專案。已經不是 git merge，就可以搞定了。 前陣子為了要同步共用的 code 做 sync"
+draft: true
 tags:
   - "git format-patch"
 ---
