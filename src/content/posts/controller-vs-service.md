@@ -1,7 +1,7 @@
 ---
 title: "Controller 與 Service 的職責：程式碼該放哪一層？"
 pubDatetime: 2016-03-11T00:00:00+08:00
-modDatetime: 2026-12-24T20:00:00+08:00
+modDatetime: 2026-12-23T20:00:00+08:00
 description: "說明 controller 與 service 各自的責任：controller 負責格式檢查與 HTTP 回應，service 負責商業規則與資料庫存取，並以註冊為例，說明這樣分層對重用與測試的好處。"
 tags:
   - "軟體架構"
