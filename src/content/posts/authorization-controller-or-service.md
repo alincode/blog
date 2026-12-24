@@ -3,7 +3,6 @@ title: "授權檢查該放 Controller 還是 Service？"
 pubDatetime: 2026-12-24T20:00:00+08:00
 description: "分清楚認證與授權，再依系統有幾個入口決定授權檢查的位置：只有 HTTP 時放 controller，還有 Socket 或排程時放 service。"
 tags:
-  - "後端"
   - "軟體架構"
 ---
 
