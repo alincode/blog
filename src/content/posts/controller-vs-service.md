@@ -328,7 +328,7 @@ describe("AuthController.register", () => {
 
 ### 換傳輸協定不用重寫
 
-HTTP 只是其中一種傳輸協定。不把 request 傳給 service，那改接 Socket 或排程時就可以直接共用。
+HTTP 只是其中一種傳輸協定。不把 request 傳給 service，那改接 Socket 時就可以直接共用。
 
 ## 完整可執行範例
 
