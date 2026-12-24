@@ -17,9 +17,43 @@ tags:
 - **認證**：你是誰。例如 JWT Token 是否有效。失敗回 `401 Unauthorized`。
 - **授權**：你能不能做這件事。例如能不能看這份 profile、能不能取消訂單。失敗回 `403 Forbidden`。
 
-認證跟傳輸協定綁在一起（token 放哪裡、什麼時候驗、失敗怎麼回），所以一律在入口做。會讓人猶豫的是授權放哪裡。
+認證跟傳輸協定是綁在一起（token 放哪裡、什麼時候驗、失敗怎麼回），所以一律在入口做（例如 controller）。
 
-授權常見的例子有兩種：
+同樣是驗證一個 token，HTTP 和 Socket 的做法就不一樣：
+
+|              | HTTP           | Socket                    |
+| ------------ | -------------- | ------------------------- |
+| token 放哪裡 | request header | 連線時的 `handshake.auth` |
+| 什麼時候驗   | 每次請求       | 連線時一次                |
+| 失敗怎麼回   | 回 `401`       | 拒絕連線                  |
+
+```ts
+// HTTP：每次請求都驗證 token
+function authenticate(request, response, next) {
+  try {
+    const token = request.headers.authorization?.replace("Bearer ", "");
+    request.user = verifyToken(token);
+    next();
+  } catch {
+    response.status(401).end();
+  }
+}
+
+// Socket：連線時驗證一次，之後沿用
+io.use((socket, next) => {
+  try {
+    const user = verifyToken(socket.handshake.auth.token);
+    socket.data.userId = user.id;
+    next();
+  } catch {
+    next(new Error("UNAUTHORIZED"));
+  }
+});
+```
+
+兩邊的 `verifyToken` 可以共用，不一樣的是上面這三件事。
+
+那會讓人猶豫的是授權放哪裡，常見的例子有兩種：
 
 - **API 存取檢查**：這個 API 能被誰呼叫。例如 `GET /api/users/1` 只能查自己的 profile。
 - **業務授權**：這個人能不能做這項業務動作。例如只有客服員工才能取消訂單。
@@ -55,44 +89,13 @@ async cancelOrder(request, response) {
 }
 ```
 
-- 優點：
-  - 符合很多框架的慣例（middleware、guard）
-  - 早早擋下，service 的方法不用多帶「目前使用者」
-  - 打開 controller 就看得到誰能呼叫
-- 缺點：
-  - 之後多一個入口，就要記得再檢查一次，忘了就等於沒有保護
+這樣的優點是符合很多框架的慣例（middleware、guard），早早擋下，service 的方法不用多帶 currentUser，只要打開 controller 就看得到誰能呼叫。缺點是未來多增加一個入口，例如 Socket 等，就要記得再檢查一次。
 
 ## 情境二：有多個入口
 
 除了 HTTP，還有 Socket、排程等入口時，授權放在 service，規則只寫一次。
 
-以聊天室送訊息為例，兩個入口各自認證：
-
-```ts
-// HTTP：每次請求都驗證 token
-function authenticate(request, response, next) {
-  try {
-    const token = request.headers.authorization?.replace("Bearer ", "");
-    request.user = verifyToken(token);
-    next();
-  } catch {
-    response.status(401).end();
-  }
-}
-
-// Socket：連線時驗證一次，之後沿用
-io.use((socket, next) => {
-  try {
-    const user = verifyToken(socket.handshake.auth.token);
-    socket.data.userId = user.id;
-    next();
-  } catch {
-    next(new Error("UNAUTHORIZED"));
-  }
-});
-```
-
-授權則由 service 共用：
+以聊天室送訊息為例，兩個入口各自認證（寫法見[上面的範例](#先分清楚認證和授權)），授權則由 service 共用：
 
 ```ts
 // chatService
