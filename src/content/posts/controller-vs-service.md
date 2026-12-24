@@ -16,7 +16,7 @@ controller 和 service 的職責，是最基本、卻也最容易搞混的分層
 
 ## controller 的責任
 
-controller 的責任主要包含：做基本格式檢查、認證與 API 存取檢查、決定 HTTP 回應與接 Error、只傳內容物給 service，並避免在 controller 實作商業邏輯。
+controller 的責任主要包含：做基本格式檢查、認證、簡單的存取檢查（留 controller 或 middleware）、決定 HTTP 回應與接 Error、只傳內容物給 service，並避免在 controller 實作商業邏輯。
 
 ### 輸入值格式檢查
 
@@ -48,7 +48,9 @@ if (req.user.id !== req.params.id) {
 }
 ```
 
-這類檢查只需要 token 和 URL 參數就能判斷，不涉及業務規則，放在 controller（或 middleware）。至於「這個人能不能做這項業務動作」，屬於商業規則，放在 service，見下面「權限規則」。
+這類檢查只需要 token 和 URL 參數就能判斷，不涉及業務規則，所以簡單的存取檢查留在 controller（或 middleware）。至於「這個人能不能做這項業務動作」，屬於商業規則，放在 service，見下面「業務授權」。
+
+這是取捨，不是絕對。把所有授權都放 service 的好處是規則只有一個地方，不管從哪個傳輸協定進來都一致；缺點是連單純的比對，service 也要多帶「目前使用者」。當存取規則變複雜（例如「自己或同公司的主管可以看」），或有多個入口要共用時，就把它搬進 service。
 
 ### 決定 HTTP 回應與接 Error
 
@@ -124,6 +126,8 @@ class AuthController {
 
 ## service 的責任
 
+service 的責任主要包含：商業邏輯、業務授權（誰能做這項業務動作）、建立物件時套用預設值與規則，以及與資料庫溝通。
+
 ### 商業邏輯
 
 (e.g. 寄信、訂單計算、與第三方平台溝通…)
@@ -138,7 +142,7 @@ async getShippingFee(user: User, order: Order) {
 }
 ```
 
-### 權限規則（授權）
+### 業務授權
 
 認證只確認「你是誰」，「你能不能做這項業務動作」是授權，是商業規則的一部分。例如 `POST /api/orders/{orderId}/cancel`：雖然訂單是本人的，但不代表本人有權限取消訂單，這可能是只有客服員工才能做的行為。
 
