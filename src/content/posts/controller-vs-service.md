@@ -333,6 +333,21 @@ router.get("/api/users/:id", authenticate, (request, response) =>
 );
 ```
 
+## 結論
+
+判斷程式該放哪裡，我現在會問自己：
+
+- 跟入口有關的（格式檢查、回應格式與 status code），放 controller。
+- 認證放在 controller 之前的 middleware。
+- 跟入口無關的（商業規則、資料庫存取、物件生成），放 service。
+- 授權：原則上 service 方法只有一個地方呼叫就放 controller，有多個地方呼叫就放 service。
+
+每個 Pattern 都是前輩為了解決問題而演變出來的，多讀一些，就可以少踩一些雷。多希望我能更早領悟這個道理。
+
+## 延伸閱讀
+
+想了解更多，可以看看 [Clean Code](http://www.books.com.tw/products/0010579897)。如果覺得 Clean Code 太厚，可以先看比較薄的 [Kent Beck 的實作模式](http://www.books.com.tw/products/0010611737)，裡面談的東西好像都可以馬上運用在工作中。
+
 ## 完整可執行範例
 
 上面的範例是片段。下面這個檔案包含註冊的 controller、service、Dao、認證 middleware 和測試，資料庫和外部套件用假的代替，可以直接執行。需要 Node.js 22.12 以上：
@@ -626,18 +641,3 @@ describe("authenticate middleware", () => {
 ```
 
 </details>
-
-## 結論
-
-判斷程式該放哪裡，我現在會問自己：
-
-- 跟入口有關的（格式檢查、回應格式與 status code），放 controller。
-- 認證放在 controller 之前的 middleware。
-- 跟入口無關的（商業規則、資料庫存取、物件生成），放 service。
-- 授權：原則上 service 方法只有一個地方呼叫就放 controller，有多個地方呼叫就放 service。
-
-每個 Pattern 都是前輩為了解決問題而演變出來的，多讀一些，就可以少踩一些雷。多希望我能更早領悟這個道理。
-
-## 延伸閱讀
-
-想了解更多，可以看看 [Clean Code](http://www.books.com.tw/products/0010579897)。如果覺得 Clean Code 太厚，可以先看比較薄的 [Kent Beck 的實作模式](http://www.books.com.tw/products/0010611737)，裡面談的東西好像都可以馬上運用在工作中。
