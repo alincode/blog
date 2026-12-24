@@ -113,7 +113,7 @@ async cancel(orderId: string, operator: Operator) {
 
 ## 完整可執行範例
 
-上面的範例是片段。下面這個檔案包含policy、authorize、service 和測試，資料庫和外部套件用假的代替，可以直接執行。需要 Node.js 22.12 以上：
+上面的範例是片段。下面這個檔案包含 policy、authorize、service 和測試，資料庫和外部套件用假的代替，可以直接執行。需要 Node.js 22.12 以上：
 
 ```bash
 npm init -y
