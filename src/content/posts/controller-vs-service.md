@@ -39,6 +39,7 @@ Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIiwiZXhwI
 ```
 
 controller 要檢查的是：有沒有帶 `Authorization` header、格式是不是 `Bearer <token>`、簽章是否正確、是否已過期（`exp`）。沒有帶或驗證失敗，回 `401 Unauthorized`。
+
 - `GET /api/users/1`：查詢的 profile 是自己的，還是別人的
 - `POST /api/orders/{orderId}/cancel`：雖然訂單是本人的，但不代表本人有權限取消訂單，這可能是只有客服員工才能做的行為
 
@@ -88,7 +89,10 @@ class UserService {
     return this.users.has(email.toLowerCase());
   }
 
-  async createUser(email: string, passwordHash: string): Promise<{ id: string; email: string }> {
+  async createUser(
+    email: string,
+    passwordHash: string
+  ): Promise<{ id: string; email: string }> {
     const normalized = email.toLowerCase();
     this.users.add(normalized);
     return { id: String(this.users.size), email: normalized };
@@ -120,8 +124,15 @@ class AuthController {
     const { email, password } = req.body ?? {};
 
     // 格式檢查（有沒有填、型別、基本格式）
-    if (typeof email !== "string" || !email.includes("@") || typeof password !== "string" || password.length < 8) {
-      return res.status(400).json({ message: "Invalid email or password format" });
+    if (
+      typeof email !== "string" ||
+      !email.includes("@") ||
+      typeof password !== "string" ||
+      password.length < 8
+    ) {
+      return res
+        .status(400)
+        .json({ message: "Invalid email or password format" });
     }
 
     try {
@@ -145,14 +156,14 @@ class AuthController {
 (e.g. 寄信、訂單計算、與第三方平台溝通…)
 
 ```js
-getServiceFee : async(user, order) => {
+getServiceFee: async (user, order) => {
   let isVip = await UserService.isVip(user);
-  if(order.paymentTotalAmount > 1000 || isVip ){
+  if (order.paymentTotalAmount > 1000 || isVip) {
     return 0; // 免運
-  }else{
+  } else {
     return 70;
   }
-}
+};
 ```
 
 ### 複雜的物件生成
