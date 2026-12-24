@@ -1,7 +1,7 @@
 ---
 title: "controller vs service"
 pubDatetime: 2016-03-11T00:00:00+08:00
-description: "大家都在談 MVC，但我想先談談更基本的東西，那就是 controller 和 service 的職責，不管寫了幾年的 code，總是會不停看到，應該寫在 se"
+description: "不管寫了幾年的 code，總是會不停看到，應該寫在 se"
 tags:
   - "pattern"
 ---
@@ -301,72 +301,27 @@ describe("AuthController.register", () => {
 
 ### 換入口不用重寫
 
-HTTP 只是其中一種入口。以聊天室的 `sendMessage` 為例，用 HTTP 和 Socket 都可以送訊息，兩邊的入口不同，但「訊息怎麼存、怎麼廣播給房間裡的人」是同一件事，這部分放在 `ChatService`，兩個入口共用：
+HTTP 只是其中一種入口。以聊天室的 `sendMessage` 為例，HTTP 和 Socket 都可以送訊息，兩邊入口不同，但「存訊息、廣播給房間」是同一件事，由 `chatService` 共用：
 
 ```ts
-// ChatService：不認識 HTTP，也不認識 Socket
-class ChatService {
-  async sendMessage(roomId: string, userId: string, text: string) {
-    const isMember = await this.roomDao.isMember(roomId, userId);
-    if (!isMember) {
-      throw new Error("NOT_ROOM_MEMBER");
-    }
-
-    const message = await this.messageDao.create({ roomId, userId, text });
-    await this.broadcaster.toRoom(roomId, message);
-    return message;
-  }
-}
-
 // HTTP 入口：POST /api/rooms/:roomId/messages
-class ChatController {
-  async sendMessage(req: any, res: any) {
-    const { text } = req.body ?? {};
-    if (typeof text !== "string" || text.length === 0) {
-      return res.status(400).json({ message: "Invalid text" });
-    }
+async sendMessage(req, res) {
+  const { text } = req.body;
+  if (typeof text !== "string") return res.status(400).end();
 
-    try {
-      const message = await this.chatService.sendMessage(
-        req.params.roomId,
-        req.user.id,
-        text
-      );
-      return res.status(201).json({ data: message });
-    } catch (e: any) {
-      if (e?.message === "NOT_ROOM_MEMBER") {
-        return res.status(403).json({ message: "Not a member of this room" });
-      }
-      return res.status(500).json({ message: "Internal server error" });
-    }
-  }
+  await chatService.sendMessage(req.params.roomId, req.user.id, text);
+  return res.status(201).end();
 }
 
 // Socket 入口：socket.emit("sendMessage", { roomId, text })
-class ChatGateway {
-  async onSendMessage(socket: any, payload: { roomId: string; text: string }) {
-    const { roomId, text } = payload ?? {};
-    if (
-      typeof roomId !== "string" ||
-      typeof text !== "string" ||
-      text.length === 0
-    ) {
-      return socket.emit("error", { message: "Invalid payload" });
-    }
+async onSendMessage(socket, { roomId, text }) {
+  if (typeof text !== "string") return socket.emit("error", "Invalid text");
 
-    try {
-      await this.chatService.sendMessage(roomId, socket.data.userId, text);
-    } catch (e: any) {
-      if (e?.message === "NOT_ROOM_MEMBER") {
-        return socket.emit("error", { message: "Not a member of this room" });
-      }
-      return socket.emit("error", { message: "Internal server error" });
-    }
-  }
+  await chatService.sendMessage(roomId, socket.data.userId, text);
 }
 ```
 
-兩個入口各自處理自己的格式檢查和回應方式（HTTP 回 status code，Socket 發 `error` 事件），`ChatService` 完全不用改。
+兩個入口各自檢查格式、決定怎麼回應（HTTP 回 status code，Socket 發 `error` 事件），`chatService.sendMessage` 完全不用改。
 
 ## 結論
 
