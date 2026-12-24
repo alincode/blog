@@ -73,33 +73,11 @@ const canView = order.userId === user.id;
 const canCancel = user.role === "staff" || order.userId === user.id;
 ```
 
-寫在 controller 的版本見[情境一](#情境一只有一個-http-入口)，交給 service 的話長這樣：
+同樣的兩套規則，兩種寫法比較一下。
 
-```ts
-// orderService
-async getOrder(orderId: string, currentUser: User) {
-  const order = await this.orderDao.findById(orderId);
-  if (!order) throw new Error("ORDER_NOT_FOUND");
-  if (order.userId !== currentUser.id) throw new Error("FORBIDDEN");
-  return order;
-}
+### 寫在 controller
 
-async cancelOrder(orderId: string, currentUser: User) {
-  const order = await this.orderDao.findById(orderId);
-  if (!order) throw new Error("ORDER_NOT_FOUND");
-
-  const isOwner = order.userId === currentUser.id;
-  if (currentUser.role !== "staff" && !isOwner) throw new Error("FORBIDDEN");
-  if (order.status === "shipped") throw new Error("ORDER_ALREADY_SHIPPED");
-  // 取消訂單的流程…
-}
-```
-
-我的判斷方式是先看：**這個系統有幾個入口？**
-
-## 情境一：只有一個 HTTP 入口
-
-授權放在 controller（或 middleware）就夠了。
+controller 查出訂單，自己判斷，service 只負責執行：
 
 ```ts
 // GET /api/orders/:orderId
@@ -136,6 +114,40 @@ async cancelOrder(request, response) {
   }
 }
 ```
+
+### 交給 service
+
+controller 只把目前使用者傳進去，規則在 service 裡判斷：
+
+```ts
+// controller
+const order = await this.orderService.getOrder(orderId, request.user);
+await this.orderService.cancelOrder(orderId, request.user);
+
+// orderService
+async getOrder(orderId: string, currentUser: User) {
+  const order = await this.orderDao.findById(orderId);
+  if (!order) throw new Error("ORDER_NOT_FOUND");
+  if (order.userId !== currentUser.id) throw new Error("FORBIDDEN");
+  return order;
+}
+
+async cancelOrder(orderId: string, currentUser: User) {
+  const order = await this.orderDao.findById(orderId);
+  if (!order) throw new Error("ORDER_NOT_FOUND");
+
+  const isOwner = order.userId === currentUser.id;
+  if (currentUser.role !== "staff" && !isOwner) throw new Error("FORBIDDEN");
+  if (order.status === "shipped") throw new Error("ORDER_ALREADY_SHIPPED");
+  // 取消訂單的流程…
+}
+```
+
+我的判斷方式是先看：**這個系統有幾個入口？**
+
+## 情境一：只有一個 HTTP 入口
+
+授權放在 controller（或 middleware）就夠了，寫法就是上面的[寫在 controller](#寫在-controller)。
 
 這樣的優點是符合很多框架的慣例（middleware、guard），早早擋下，service 的方法不用多帶 currentUser，只要打開 controller 就看得到誰能呼叫。缺點是未來多增加一個入口，例如 Socket 等，就要記得再檢查一次。
 
