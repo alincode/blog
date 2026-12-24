@@ -54,7 +54,17 @@ if (req.user.id !== req.params.id) {
 
 這類檢查只需要 token 和 URL 參數就能判斷，不涉及業務規則，所以簡單的存取檢查留在 controller（或 middleware）。至於「這個人能不能做這項業務動作」，屬於商業規則，放在 service，見下面「業務授權」。
 
-這是取捨，不是絕對。把所有授權都放 service 的好處是規則只有一個地方，不管從哪個傳輸協定進來都一致；缺點是連單純的比對，service 也要多帶「目前使用者」。當存取規則變複雜（例如「自己或同公司的主管可以看」），或有多個入口要共用時，就把它搬進 service。
+簡單的存取檢查留在 controller（或 middleware），這個做法的取捨是：
+
+- 優點：
+  - 符合很多框架的慣例（middleware、guard、policy）
+  - 不需要查資料就能擋，早早回 403，service 不用處理這種請求
+  - service 可以更乾淨
+- 缺點：
+  - 規則散在兩層，要靠團隊約定「什麼算存取檢查、什麼算業務授權」，界線是模糊的
+  - 規則變複雜時，可以再搬進 service
+
+另一種做法是把授權全放 service，見文末的補充。
 
 ### 決定 HTTP 回應與接 Error
 
@@ -334,6 +344,23 @@ async onSendMessage(socket, { roomId, text }) {
 - 跟 HTTP 無關的（業務動作的授權、商業規則、資料庫存取、物件生成），放 service。
 
 每個 Pattern 都是前輩為了解決問題而演變出來的，多讀一些，就可以少踩一些雷。多希望我能更早領悟這個道理。
+
+## 補充
+
+### 授權全放 service
+
+另一種做法是所有授權（包含自己或別人的 profile）都放 service。
+
+- 優點：
+  - 規則只有一個地方，不管從 HTTP、Socket 還是排程進來都一致，不會因為少寫某個入口而繞過
+  - controller 最單純，只有格式檢查、認證、回應
+  - 授權規則可以在 service 層直接單元測試
+- 缺點：
+  - service 的方法簽章都要多帶「目前使用者」，連單純的 `getProfile(id)` 都要多傳 `operator`
+  - 明明只比對 `req.user.id` 和 URL 的 id，卻要進到 service 才擋，被拒絕的請求走比較長的路
+  - 「service 不認識 HTTP」的邊界變模糊，operator 從哪來、什麼是 403，容易混在一起
+
+沒有絕對的對錯，重點是團隊要有一致的約定。
 
 ## 延伸閱讀
 
