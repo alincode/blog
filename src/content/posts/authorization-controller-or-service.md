@@ -1,7 +1,7 @@
 ---
 title: "授權檢查該放 Controller 還是 Service？"
 pubDatetime: 2026-12-24T20:00:00+08:00
-description: "分清楚認證與授權，再依系統有幾個入口決定授權檢查的位置：只有 HTTP 時放 controller，還有 Socket 時放 service。"
+description: "分清楚認證與授權，再依 service 方法有幾個地方呼叫，決定授權檢查的位置：只有一個地方呼叫就放 controller，有多個地方呼叫就放 service。"
 tags:
   - "軟體架構"
 ---
@@ -65,11 +65,13 @@ io.use((socket, next) => {
 const canViewOrder = user.role === "staff" || order.userId === user.id;
 ```
 
-我的判斷方式是先看：**這個系統有幾個入口？**
+我的判斷方式是先看：**這個 service 方法有幾個地方會呼叫？**
 
-## 情境一：只有一個 HTTP 入口
+要數的是呼叫的地方，不是傳輸協定。就算系統只有 HTTP，訂單頁、後台、匯出三支 API 都呼叫 `orderService.getById`，就算三個地方。
 
-授權放在 controller（或 middleware）就夠了。
+## 情境一：只有一個地方呼叫
+
+例如 `orderService.getById` 只有「查訂單詳情」這支 API 會用到，授權放在 controller（或 middleware）就夠了。
 
 ### 寫在 controller
 
@@ -95,15 +97,15 @@ async getOrder(request, response) {
 }
 ```
 
-這樣的優點是符合很多框架的慣例（middleware、guard），早早擋下，service 的方法不用多帶 currentUser，只要打開 controller 就看得到誰能呼叫。缺點是未來多增加一個入口，例如 Socket 等，就要記得再檢查一次。
+這樣的優點是符合很多框架的慣例（middleware、guard），早早擋下，service 的方法不用多帶 currentUser，只要打開 controller 就看得到誰能呼叫。缺點是未來多一個地方呼叫，例如後台的 API 或 Socket，就要記得再檢查一次。
 
-## 情境二：有多個入口
+## 情境二：有多個地方呼叫
 
-除了 HTTP，還有 Socket 等入口時，授權放在 service，規則只寫一次。
+同一個 service 方法有多個地方呼叫時，授權放在 service，規則只寫一次。下面以 HTTP 和 Socket 都要查訂單為例，換成兩支 HTTP API 也是一樣的道理。
 
 ### 如果還寫在 controller
 
-多了 Socket 入口，controller 裡的判斷就要在 gateway 再寫一次：
+多了 Socket，controller 裡的判斷就要在 gateway 再寫一次：
 
 ```ts
 // Socket gateway，socket.emit("getOrder", { orderId })
@@ -125,7 +127,7 @@ async onGetOrder(socket, { orderId }) {
 
 ### 交給 service
 
-規則寫在 service，兩個入口只傳入目前使用者，再轉換回應：
+規則寫在 service，兩個呼叫的地方只傳入目前使用者，再轉換回應：
 
 ```ts
 // orderService：規則只寫一次
@@ -138,7 +140,7 @@ async getOrder(orderId: string, currentUser: User) {
   return order;
 }
 
-// 入口一：HTTP controller，GET /api/orders/:orderId
+// 呼叫的地方一：HTTP controller，GET /api/orders/:orderId
 async getOrder(request, response) {
   try {
     const order = await this.orderService.getOrder(
@@ -157,7 +159,7 @@ async getOrder(request, response) {
   }
 }
 
-// 入口二：Socket gateway
+// 呼叫的地方二：Socket gateway
 async onGetOrder(socket, { orderId }) {
   try {
     const order = await this.orderService.getOrder(orderId, socket.data.user);
@@ -173,7 +175,7 @@ async onGetOrder(socket, { orderId }) {
 }
 ```
 
-優點是規則只有一個地方，不會因為少寫某個入口的檢查，而被繞過。缺點則是呼叫 `orderService.getOrder` 的時候，每次都要多帶 user 參數。早該被拒絕的請求，要走到 service 才擋下來。
+優點是規則只有一個地方，不會因為某個呼叫的地方少寫檢查，而被繞過。缺點則是呼叫 `orderService.getOrder` 的時候，每次都要多帶 user 參數。早該被拒絕的請求，要走到 service 才擋下來。
 
 ## 完整可執行範例
 
@@ -204,7 +206,7 @@ function verifyToken(token?: string) {
   return user;
 }
 
-// ---- 寫在 controller：兩個入口各自判斷 ----
+// ---- 寫在 controller：兩個地方各自判斷 ----
 type Order = { id: string; userId: string };
 type FindById = (id: string) => Promise<Order | undefined>;
 
@@ -423,6 +425,6 @@ describe("認證：兩個入口各自處理", () => {
 
 ## 結論
 
-只看角色就能決定的檢查，可以在入口先擋掉。要看是哪一筆資料的檢查，再看有幾個入口：只有單一個入口（例如 HTTP），就放 controller，有多個入口就放 service。
+只看角色就能決定的檢查，可以在入口先擋掉。要看是哪一筆資料的檢查，再看 service 方法有幾個地方呼叫：只有一個地方呼叫，就放 controller，有多個地方呼叫就放 service。
 
 沒有絕對的對錯，只是設計架構上的取捨，畢竟每個方案都有優點跟缺點。
