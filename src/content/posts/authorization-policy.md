@@ -118,7 +118,7 @@ export const orderPolicy = {
 
 ## 多個 policy 怎麼管理
 
-常見的做法是一種資源一個 policy 檔，每個動作一個方法。很多框架都有類似的概念，例如 [Laravel](https://laravel.com/docs/authorization)、[ASP.NET Core](https://learn.microsoft.com/en-us/aspnet/core/security/authorization/policies)。
+常見的做法是一種資源一個 policy 檔，每個動作一個方法。很多框架都有類似的概念，例如 [NestJS](https://docs.nestjs.com/security/authorization)。
 
 ```text
 src/
