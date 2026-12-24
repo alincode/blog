@@ -52,9 +52,9 @@ if (req.user.id !== req.params.id) {
 }
 ```
 
-這類檢查只需要 token 和 URL 參數就能判斷，不涉及業務規則，所以簡單的存取檢查留在 controller（或 middleware）。至於「這個人能不能做這項業務動作」，屬於商業規則，放在 service，見下面「業務授權」。
+這類檢查只需要 token 和 URL 參數就能判斷，不涉及業務規則，所以簡單的存取檢查留在 controller（或 middleware）。
 
-簡單的存取檢查留在 controller（或 middleware），這個做法的取捨是：
+這個做法的取捨是：
 
 - 優點：
   - 符合很多框架的慣例（middleware、guard、policy）
@@ -64,7 +64,7 @@ if (req.user.id !== req.params.id) {
   - 規則散在兩層，要靠團隊約定「什麼算存取檢查、什麼算業務授權」，界線是模糊的
   - 規則變複雜時，可以再搬進 service
 
-另一種做法是把授權全放 service，見文末的補充。
+至於「這個人能不能做這項業務動作」，屬於商業規則，放在 service，見下面「業務授權」。另一種做法是把授權全放 service，見文末的補充。
 
 ### 決定 HTTP 回應與接 Error
 
