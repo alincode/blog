@@ -33,6 +33,8 @@ controller 的責任主要包含：做基本格式檢查、認證、決定 HTTP 
 - `page`、`limit` 是數字且大於 0，`limit` 不能超過上限（例如 100）
 - `orderId` 符合 UUID 格式
 
+格式檢查跟入口有關，email 從 Socket 進來一樣要檢查。有多個入口時，可以把格式規則抽成共用的 schema，各入口自己呼叫。
+
 ### API 認證檢查
 
 確認呼叫這個 API 的人是誰，也就是使用者是否已登入，例如是不是有效的 JWT Token。token 放在 request header 的 `Authorization`：
