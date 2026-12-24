@@ -118,7 +118,7 @@ export const orderPolicy = {
 
 ## 多個 policy 怎麼管理
 
-常見的做法是一種資源一個 policy 檔，每個動作一個方法。很多框架都有類似的概念，例如 [Laravel](https://laravel.com/docs/authorization)、[ASP.NET Core](https://learn.microsoft.com/en-us/aspnet/core/security/authorization/policies)，Rails 常用 [Pundit](https://github.com/varvet/pundit)。
+常見的做法是一種資源一個 policy 檔，每個動作一個方法。很多框架都有類似的概念，例如 [Laravel](https://laravel.com/docs/authorization)、[ASP.NET Core](https://learn.microsoft.com/en-us/aspnet/core/security/authorization/policies)。
 
 ```text
 src/
@@ -379,6 +379,5 @@ it("客戶不能取消別人的訂單", async () => {
 ## 參考資料
 
 - [Laravel：Authorization（Policies）](https://laravel.com/docs/authorization)
-- [Pundit：Ruby on Rails 常用的 policy 套件](https://github.com/varvet/pundit)
 - [ASP.NET Core：Policy-based authorization](https://learn.microsoft.com/en-us/aspnet/core/security/authorization/policies)
 - [NestJS：Authorization](https://docs.nestjs.com/security/authorization)
