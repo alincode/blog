@@ -5,11 +5,9 @@ description: "說明 controller 與 service 各自的責任：controller 負責�
 tags:
   - "後端"
   - "軟體架構"
-  - "Controller"
-  - "Service"
 ---
 
-不管寫了幾年的 code，總是會不停看到，應該寫在 service 的邏輯放在 controller 中，應該寫在 controller 的 code 寫在 service 中。
+controller 和 service 的職責，是最基本、卻也最容易搞混的分層。不管寫了幾年的 code，總是會看到應該寫在 service 的邏輯放在 controller 中，或是應該寫在 controller 的 code 寫在 service 裡。
 
 大多數的人都說 controller 就是負責流程控制，service 負責商業邏輯，但什麼是流程控制，什麼是商業邏輯，老實說剛寫個幾年程式哪聽得懂，有些事呢，就是要自己受過折磨，才能深刻體會。
 
@@ -304,7 +302,7 @@ describe("AuthController.register", () => {
 
 ### 換傳輸協定不用重寫
 
-HTTP 只是其中一種傳輸協定。以聊天室的 `sendMessage` 為例，HTTP 和 Socket 都可以送訊息，兩種協定的介面層（HTTP 的 controller、Socket 的 gateway）不同，但「存訊息、廣播給房間」是同一件事，由 `chatService` 共用：
+HTTP 只是其中一種傳輸協定。以聊天室的 `sendMessage` 為例，HTTP 和 Socket 都可以送訊息，兩種傳輸協定的處理方式不同，但「存訊息、廣播給房間」是同一件事，由 `chatService` 共用：
 
 ```ts
 // HTTP controller：POST /api/rooms/:roomId/messages
@@ -324,7 +322,7 @@ async onSendMessage(socket, { roomId, text }) {
 }
 ```
 
-兩種協定的介面層各自檢查格式、決定怎麼回應（HTTP 回 status code，Socket 發 `error` 事件），`chatService.sendMessage` 完全不用改。
+兩種傳輸協定各自檢查格式、決定怎麼回應（HTTP 回 status code，Socket 發 `error` 事件），`chatService.sendMessage` 完全不用改。
 
 ## 結論
 
