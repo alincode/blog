@@ -110,6 +110,18 @@ const rssHref = getAssetPath("rss.xml");
       })();
     </script>
 
+    <script
+      is:inline
+      async
+      src="//gc.zgo.at/count.js"
+      data-goatcounter="https://alincode.goatcounter.com/count"
+    ></script>
+    <script is:inline>
+      document.addEventListener("astro:after-swap", () => {
+        window.goatcounter?.count?.({ path: location.pathname });
+      });
+    </script>
+
     <ClientRouter />
 
     <CustomHead {title} {description} />
