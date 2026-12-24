@@ -43,7 +43,7 @@ Host: api.example.com
 Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIiwiZXhwIjoxNzY2NTY2ODAwfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c
 ```
 
-controller 要檢查的是：有沒有帶 `Authorization` header、格式是不是 `Bearer <token>`、簽章是否正確、是否已過期（`exp`）。沒有帶或驗證失敗，回 `401 Unauthorized`。
+這一步通常寫成 controller 之前的 middleware，要檢查的是：有沒有帶 `Authorization` header、格式是不是 `Bearer <token>`、簽章是否正確、是否已過期（`exp`）。沒有帶或驗證失敗，回 `401 Unauthorized`。
 
 驗證通過後，就知道「目前是誰」（例如 `request.user`）。
 
@@ -144,7 +144,7 @@ service 的責任主要包含：商業邏輯、建立物件時套用預設值與
 ```ts
 async getShippingFee(user: User, order: Order) {
   const isVip = await this.userService.isVip(user);
-  if (order.paymentTotalAmount > 1000 || isVip) {
+  if (order.paymentTotalAmount >= 1000 || isVip) {
     return 0; // 免運
   }
   return 70;
@@ -503,6 +503,7 @@ describe("AuthController.register", () => {
 
 - 跟 HTTP 有關的（格式檢查、認證、回應格式與 status code），放 controller。
 - 跟 HTTP 無關的（商業規則、資料庫存取、物件生成），放 service。
+- 授權：只有一個入口放 controller，多個入口放 service。
 
 每個 Pattern 都是前輩為了解決問題而演變出來的，多讀一些，就可以少踩一些雷。多希望我能更早領悟這個道理。
 
