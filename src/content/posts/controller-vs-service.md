@@ -345,9 +345,7 @@ async onSendMessage(socket, { roomId, text }) {
 
 每個 Pattern 都是前輩為了解決問題而演變出來的，多讀一些，就可以少踩一些雷。多希望我能更早領悟這個道理。
 
-## 補充
-
-### 授權全放 service
+## 補充：授權全放 service
 
 另一種做法是所有授權（包含自己或別人的 profile）都放 service。
 
