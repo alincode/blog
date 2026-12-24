@@ -65,11 +65,15 @@ io.use((socket, next) => {
 const canViewOrder = user.role === "staff" || order.userId === user.id;
 ```
 
-同一個功能有 HTTP 和 Socket 兩個入口，兩種寫法比較一下。
+我的判斷方式是先看：**這個系統有幾個入口？**
+
+## 情境一：只有一個 HTTP 入口
+
+授權放在 controller（或 middleware）就夠了。
 
 ### 寫在 controller
 
-service 只負責查資料，兩個入口各自判斷：
+service 只負責查資料，controller 自己判斷：
 
 ```ts
 // orderService
@@ -77,7 +81,7 @@ async getById(orderId: string) {
   return this.orderDao.findById(orderId);
 }
 
-// 入口一：HTTP controller，GET /api/orders/:orderId
+// HTTP controller：GET /api/orders/:orderId
 async getOrder(request, response) {
   const order = await this.orderService.getById(request.params.orderId);
   if (!order) return response.status(404).json({ message: "Order not found" });
@@ -89,8 +93,20 @@ async getOrder(request, response) {
 
   return response.status(200).json({ data: order });
 }
+```
 
-// 入口二：Socket gateway，socket.emit("getOrder", { orderId })
+這樣的優點是符合很多框架的慣例（middleware、guard），早早擋下，service 的方法不用多帶 currentUser，只要打開 controller 就看得到誰能呼叫。缺點是未來多增加一個入口，例如 Socket 等，就要記得再檢查一次。
+
+## 情境二：有多個入口
+
+除了 HTTP，還有 Socket、排程等入口時，授權放在 service，規則只寫一次。
+
+### 如果還寫在 controller
+
+多了 Socket 入口，controller 裡的判斷就要在 gateway 再寫一次：
+
+```ts
+// Socket gateway，socket.emit("getOrder", { orderId })
 async onGetOrder(socket, { orderId }) {
   const order = await this.orderService.getById(orderId);
   if (!order) return socket.emit("error", "Order not found");
@@ -104,6 +120,8 @@ async onGetOrder(socket, { orderId }) {
   socket.emit("order", order);
 }
 ```
+
+以後規則改了，漏改一邊就是漏洞。
 
 ### 交給 service
 
@@ -149,18 +167,6 @@ async onGetOrder(socket, { orderId }) {
   }
 }
 ```
-
-我的判斷方式是先看：**這個系統有幾個入口？**
-
-## 情境一：只有一個 HTTP 入口
-
-授權放在 controller（或 middleware）就夠了，寫法就是上面[寫在 controller](#寫在-controller) 的 HTTP 入口。
-
-這樣的優點是符合很多框架的慣例（middleware、guard），早早擋下，service 的方法不用多帶 currentUser，只要打開 controller 就看得到誰能呼叫。缺點是未來多增加一個入口，例如 Socket 等，就要記得再檢查一次。
-
-## 情境二：有多個入口
-
-除了 HTTP，還有 Socket、排程等入口時，授權放在 service，規則只寫一次。
 
 以聊天室送訊息為例，兩個入口各自認證（寫法見[上面的範例](#什麼是認證)），授權則由 service 共用：
 
