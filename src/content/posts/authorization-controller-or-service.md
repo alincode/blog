@@ -170,8 +170,6 @@ async onGetOrder(socket, { orderId }) {
 
 優點是規則只有一個地方，不會因為少寫某個入口的檢查，而被繞過。缺點則是呼叫 `orderService.getOrder` 的時候，每次都要多帶 user 參數。早該被拒絕的請求，要走到 service 才擋下來。
 
-controller 仍然可以先做粗略的角色檢查，但不能只靠它。
-
 ## 補充：另一種常見的切法
 
 很多框架是用「判斷時需不需要知道是哪一筆資料」來切：
