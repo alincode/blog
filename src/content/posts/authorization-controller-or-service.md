@@ -12,10 +12,9 @@ tags:
 2. 授權檢查該放 Controller 還是 Service？（本篇）
 3. [授權規則變多時，什麼時候該抽成 Policy？](/blog/posts/authorization-policy/)
 
-## 先分清楚認證和授權
+## 認證怎麼做
 
-- **認證**：你是誰。例如 JWT Token 是否有效。失敗回 `401 Unauthorized`。
-- **授權**：你能不能做這件事。例如能不能看這份 profile、能不能取消訂單。失敗回 `403 Forbidden`。
+**認證**是確認你是誰。例如 JWT Token 是否有效。失敗回 `401 Unauthorized`。
 
 認證跟傳輸協定是綁在一起（token 放哪裡、什麼時候驗、失敗怎麼回），所以一律在入口做（例如 controller）。
 
@@ -52,6 +51,10 @@ io.use((socket, next) => {
 ```
 
 兩邊的 `verifyToken` 可以共用，不一樣的是上面這三件事。
+
+## 授權放哪裡
+
+**授權**是確認你能不能做這件事。例如能不能看這份 profile、能不能取消訂單。失敗回 `403 Forbidden`。
 
 那會讓人猶豫的是授權放哪裡，常見的例子有兩種：
 
@@ -95,7 +98,7 @@ async cancelOrder(request, response) {
 
 除了 HTTP，還有 Socket、排程等入口時，授權放在 service，規則只寫一次。
 
-以聊天室送訊息為例，兩個入口各自認證（寫法見[上面的範例](#先分清楚認證和授權)），授權則由 service 共用：
+以聊天室送訊息為例，兩個入口各自認證（寫法見[上面的範例](#認證怎麼做)），授權則由 service 共用：
 
 ```ts
 // chatService
