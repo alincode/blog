@@ -28,7 +28,7 @@ controller 的責任主要包含：做基本格式檢查、認證、簡單的存
 - `page`、`limit` 是數字且大於 0，`limit` 不能超過上限（例如 100）
 - `orderId` 符合 UUID 格式
 
-### API 認證與存取檢查
+### API 認證檢查
 
 確認呼叫這個 API 的人是誰，也就是使用者是否已登入，例如是不是有效的 JWT Token。token 放在 request header 的 `Authorization`：
 
@@ -40,7 +40,11 @@ Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIiwiZXhwI
 
 controller 要檢查的是：有沒有帶 `Authorization` header、格式是不是 `Bearer <token>`、簽章是否正確、是否已過期（`exp`）。沒有帶或驗證失敗，回 `401 Unauthorized`。
 
-驗證通過後，就知道「目前是誰」（例如 `req.user`）。接著可以做「這個 API 能被誰呼叫」的存取檢查，例如 `GET /api/users/1` 查詢的 profile 是自己的，還是別人的：
+驗證通過後，就知道「目前是誰」（例如 `req.user`）。
+
+### API 存取檢查
+
+確認「這個 API 能被誰呼叫」，例如 `GET /api/users/1` 查詢的 profile 是自己的，還是別人的：
 
 ```ts
 if (req.user.id !== req.params.id) {
