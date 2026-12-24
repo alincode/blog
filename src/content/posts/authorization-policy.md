@@ -269,3 +269,10 @@ it("客戶不能取消別人的訂單", async () => {
 拆分目的是讓程式碼好讀、好改、好維護，但如果切得太碎，反而會導致高耦合與認知負擔增加。
 
 拆分的邊界應該基於『高內聚』與『語意完整性』，而不是為了拆而拆。
+
+## 參考資料
+
+- [Laravel：Authorization（Policies）](https://laravel.com/docs/authorization)
+- [Pundit：Ruby on Rails 常用的 policy 套件](https://github.com/varvet/pundit)
+- [ASP.NET Core：Policy-based authorization](https://learn.microsoft.com/en-us/aspnet/core/security/authorization/policies)
+- [NestJS：Authorization](https://docs.nestjs.com/security/authorization)
