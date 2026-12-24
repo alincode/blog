@@ -18,7 +18,7 @@ tags:
 
 **認證**是確認你是誰。例如 JWT Token 是否有效。失敗回 `401 Unauthorized`。
 
-認證跟傳輸協定是綁在一起，所以一律在入口做，以 HTTP 為例就是在 controller 處理。
+認證跟傳輸協定是綁在一起，所以一律在入口做，以 HTTP 為例就是在 controller 之前的 middleware 處理。
 
 同樣是驗證一個 token，在不同的入口，就有可能有不一樣的做法：
 
@@ -58,7 +58,7 @@ io.use((socket, next) => {
 
 **授權**是確認你能不能做這件事。例如能不能看這筆訂單、能不能取消訂單。失敗回 `403 Forbidden`。
 
-以查訂單的詳細資訊為例，本人或客服都可以看，但要先查出訂單是誰的才能判斷，那該在 controller 檢查，還是交給 service 檢查？這就是讓人猶豫的地方。
+以查訂單詳情為例，本人或客服都能看。但要先查出訂單是誰的才能判斷，這時該在 controller 檢查，還是交給 service？這就是讓人猶豫的地方。
 
 ```ts
 // 查訂單詳情：本人或客服
@@ -163,7 +163,12 @@ async onGetOrder(socket, { orderId }) {
     const order = await this.orderService.getOrder(orderId, socket.data.user);
     socket.emit("order", order);
   } catch (error) {
-    socket.emit("error", error.message);
+    // 只回已知的錯誤，其他（例如資料庫錯誤）不外洩
+    const known = ["ORDER_NOT_FOUND", "FORBIDDEN"];
+    socket.emit(
+      "error",
+      known.includes(error.message) ? error.message : "Internal server error"
+    );
   }
 }
 ```
@@ -289,7 +294,12 @@ class ThinOrderGateway {
       const order = await this.orderService.getOrder(orderId, socket.data.user);
       socket.emit("order", order);
     } catch (error: any) {
-      socket.emit("error", error.message);
+      // 只回已知的錯誤，其他（例如資料庫錯誤）不外洩
+      const known = ["ORDER_NOT_FOUND", "FORBIDDEN"];
+      socket.emit(
+        "error",
+        known.includes(error.message) ? error.message : "Internal server error"
+      );
     }
   }
 }
@@ -365,6 +375,19 @@ describe.each([
     const owner = createSocket(tokens["may-token"]);
     await gateway.onGetOrder(owner, { orderId: "a" });
     expect(owner.emit).toHaveBeenCalledWith("order", orders[0]);
+  });
+
+  it("Socket 入口不外洩內部錯誤", async () => {
+    const broken = new ThinOrderGateway(
+      new OrderServiceWithAuth({
+        findById: async () => {
+          throw new Error("connect ECONNREFUSED 10.0.0.5:5432");
+        },
+      })
+    );
+    const socket = createSocket(tokens["may-token"]);
+    await broken.onGetOrder(socket, { orderId: "a" });
+    expect(socket.emit).toHaveBeenCalledWith("error", "Internal server error");
   });
 });
 

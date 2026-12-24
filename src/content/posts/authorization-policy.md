@@ -115,12 +115,13 @@ policy 只回答「可不可以」，不查資料庫，也不丟錯：
 ```ts
 // types.ts
 export type Operator = { id: string; role: "customer" | "staff" };
+export type Order = { id: string; userId: string; status: "paid" | "shipped" };
 export const isStaff = (operator: Operator) => operator.role === "staff";
 ```
 
 ```ts
 // order.policy.ts
-import { isStaff, type Operator } from "./types";
+import { isStaff, type Operator, type Order } from "./types";
 
 const isOwner = (operator: Operator, order: Order) =>
   order.userId === operator.id;
@@ -356,7 +357,7 @@ describe("商業規則", () => {
 
 ## 結論
 
-抽成 policy 是很乾淨的寫法，但只有一個入口、規則又簡單時，就是過度拆解了。我傾向只有規則真的很複雜，帶來的價值超過維護成本，才採用。
+抽成 policy 是很乾淨的寫法，但規則簡單時，就是過度拆解了。我傾向只有規則真的很複雜，帶來的價值超過維護成本，才採用。
 
 切分本身也有代價。看一個 `cancel` 要跳 service、policy、`authorize` 三個檔案，很容易漏看其中一層的條件，所以測試涵蓋範圍一定要足。特別是「不該通過」的情況：
 
