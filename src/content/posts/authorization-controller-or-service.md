@@ -60,14 +60,14 @@ io.use((socket, next) => {
 
 那真的會讓人猶豫的常見的例子，則是：
 
-- **API 存取檢查**：這個 API 能被誰呼叫。例如 `GET /api/orders`（所有訂單列表）只有客服能呼叫。
+- **API 存取檢查**：這個 API 能被誰呼叫。例如 `GET /api/orders/1`，本人或客服都可以查訂單的詳細資訊。
 - **業務授權**：這個人能不能做這項業務動作。例如只有客服可以取消訂單。
 
-兩個都是看角色，一個管的是能不能呼叫這支 API，一個管的是能不能做這項業務動作，那該在 controller 檢查，還是交給 service 檢查？這就是讓人猶豫的地方。
+第一個要先查出訂單是誰的，第二個看角色就能判斷，那該在 controller 檢查，還是交給 service 檢查？這就是讓人猶豫的地方。
 
 ```ts
-// API 存取檢查：能不能呼叫 GET /api/orders
-const canListOrders = user.role === "staff";
+// API 存取檢查：能不能查訂單詳情
+const canViewOrder = user.role === "staff" || order.userId === user.id;
 
 // 業務授權：能不能取消訂單
 const canCancelOrder = user.role === "staff";
@@ -80,14 +80,17 @@ const canCancelOrder = user.role === "staff";
 controller 自己判斷，service 只負責執行：
 
 ```ts
-// GET /api/orders
-async listOrders(request, response) {
-  if (request.user.role !== "staff") {
+// GET /api/orders/:orderId
+async getOrder(request, response) {
+  const order = await this.orderService.getById(request.params.orderId);
+  if (!order) return response.status(404).json({ message: "Order not found" });
+
+  const isOwner = order.userId === request.user.id;
+  if (request.user.role !== "staff" && !isOwner) {
     return response.status(403).json({ message: "Forbidden" });
   }
 
-  const orders = await this.orderService.list();
-  return response.status(200).json({ data: orders });
+  return response.status(200).json({ data: order });
 }
 
 // POST /api/orders/:orderId/cancel
@@ -107,13 +110,17 @@ controller 只把目前使用者傳進去，規則在 service 裡判斷：
 
 ```ts
 // controller
-const orders = await this.orderService.listOrders(request.user);
+const order = await this.orderService.getOrder(orderId, request.user);
 await this.orderService.cancelOrder(orderId, request.user);
 
 // orderService
-async listOrders(currentUser: User) {
-  if (currentUser.role !== "staff") throw new Error("FORBIDDEN");
-  return this.orderDao.findAll();
+async getOrder(orderId: string, currentUser: User) {
+  const order = await this.orderDao.findById(orderId);
+  if (!order) throw new Error("ORDER_NOT_FOUND");
+
+  const isOwner = order.userId === currentUser.id;
+  if (currentUser.role !== "staff" && !isOwner) throw new Error("FORBIDDEN");
+  return order;
 }
 
 async cancelOrder(orderId: string, currentUser: User) {
@@ -209,21 +216,28 @@ function verifyToken(token?: string) {
 }
 
 // ---- 情境一：只有 HTTP，授權放 controller ----
+type Order = { id: string; userId: string };
+
 class OrderController {
   constructor(
     private readonly orderService: {
-      list(): Promise<string[]>;
+      getById(id: string): Promise<Order | undefined>;
       cancel(orderId: string): Promise<void>;
     }
   ) {}
 
-  async listOrders(request: any, response: any) {
-    if (request.user.role !== "staff") {
+  async getOrder(request: any, response: any) {
+    const order = await this.orderService.getById(request.params.orderId);
+    if (!order) {
+      return response.status(404).json({ message: "Order not found" });
+    }
+
+    const isOwner = order.userId === request.user.id;
+    if (request.user.role !== "staff" && !isOwner) {
       return response.status(403).json({ message: "Forbidden" });
     }
 
-    const orders = await this.orderService.list();
-    return response.status(200).json({ data: orders });
+    return response.status(200).json({ data: order });
   }
 
   async cancelOrder(request: any, response: any) {
@@ -240,14 +254,18 @@ class OrderController {
 class OrderServiceWithAuth {
   constructor(
     private readonly orderDao: {
-      findAll(): Promise<string[]>;
+      findById(id: string): Promise<Order | undefined>;
       cancel(orderId: string): Promise<void>;
     }
   ) {}
 
-  async listOrders(currentUser: User) {
-    if (currentUser.role !== "staff") throw new Error("FORBIDDEN");
-    return this.orderDao.findAll();
+  async getOrder(orderId: string, currentUser: User) {
+    const order = await this.orderDao.findById(orderId);
+    if (!order) throw new Error("ORDER_NOT_FOUND");
+
+    const isOwner = order.userId === currentUser.id;
+    if (currentUser.role !== "staff" && !isOwner) throw new Error("FORBIDDEN");
+    return order;
   }
 
   async cancelOrder(orderId: string, currentUser: User) {
@@ -300,23 +318,32 @@ const createMockResponse = () => {
   return response;
 };
 
+const orders: Order[] = [
+  { id: "a", userId: "1" },
+  { id: "b", userId: "9" },
+];
+const findById = async (id: string) => orders.find(order => order.id === id);
 const createOrders = () => ({
-  list: async () => ["a", "b"],
+  getById: findById,
   cancel: vi.fn(async (_orderId: string) => {}),
 });
 
 describe("情境一：授權放 controller", () => {
-  const call = (user: User) => ({ user, params: { orderId: "a" } });
+  const call = (user: User, orderId = "a") => ({ user, params: { orderId } });
 
-  it("只有客服能列出所有訂單", async () => {
+  it("本人或客服可以查訂單詳情", async () => {
     const controller = new OrderController(createOrders());
 
-    const customer = createMockResponse();
-    await controller.listOrders(call(tokens["may-token"]), customer);
-    expect(customer.status).toHaveBeenCalledWith(403);
+    const own = createMockResponse();
+    await controller.getOrder(call(tokens["may-token"], "a"), own);
+    expect(own.status).toHaveBeenCalledWith(200);
+
+    const others = createMockResponse();
+    await controller.getOrder(call(tokens["may-token"], "b"), others);
+    expect(others.status).toHaveBeenCalledWith(403);
 
     const staff = createMockResponse();
-    await controller.listOrders(call(tokens["staff-token"]), staff);
+    await controller.getOrder(call(tokens["staff-token"], "b"), staff);
     expect(staff.status).toHaveBeenCalledWith(200);
   });
 
@@ -338,16 +365,16 @@ describe("情境一：授權放 controller", () => {
 });
 
 describe("授權放 service", () => {
-  const orderDao = { findAll: async () => ["a", "b"], cancel: vi.fn() };
+  const orderDao = { findById, cancel: vi.fn() };
   const orderService = new OrderServiceWithAuth(orderDao);
 
-  it("只有客服能列出所有訂單", async () => {
-    await expect(orderService.listOrders(tokens["may-token"])).rejects.toThrow(
-      "FORBIDDEN"
-    );
+  it("本人或客服可以查訂單詳情", async () => {
     await expect(
-      orderService.listOrders(tokens["staff-token"])
-    ).resolves.toHaveLength(2);
+      orderService.getOrder("b", tokens["may-token"])
+    ).rejects.toThrow("FORBIDDEN");
+    await expect(
+      orderService.getOrder("b", tokens["staff-token"])
+    ).resolves.toMatchObject({ id: "b" });
   });
 
   it("只有客服可以取消訂單", async () => {
