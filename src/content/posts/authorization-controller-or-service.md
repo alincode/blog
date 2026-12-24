@@ -65,7 +65,7 @@ io.use((socket, next) => {
 const canViewOrder = user.role === "staff" || order.userId === user.id;
 ```
 
-我的判斷方式是先看：**這個 service 方法有幾個地方會呼叫？**
+只看角色就能決定的檢查，可以在入口先擋掉。要看 service 方法有幾個地方呼叫：只有一個地方呼叫，就放 controller，有多個地方呼叫就放 service。
 
 要數的是呼叫的地方，不是傳輸協定。就算系統只有 HTTP，訂單頁、後台、匯出三支 API 都呼叫 `orderService.getById`，就算三個地方。
 
