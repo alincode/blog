@@ -50,7 +50,7 @@ if (currentUser.role !== "staff" && !isOwner) throw new Error("FORBIDDEN");
 
 可以參考 [Spring Security 對 request 層與 method 層的比較](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html)。
 
-## 分三級
+## 視情況可以分三種做法
 
 | 情況                               | 做法             |
 | ---------------------------------- | ---------------- |
