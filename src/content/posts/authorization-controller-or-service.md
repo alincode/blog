@@ -1,7 +1,7 @@
 ---
 title: "授權檢查該放 Controller 還是 Service？"
 pubDatetime: 2026-12-24T20:00:00+08:00
-description: "分清楚認證與授權，再依系統有幾個入口決定授權檢查的位置：只有 HTTP 時放 controller，還有 Socket 或排程時放 service。"
+description: "分清楚認證與授權，再依系統有幾個入口決定授權檢查的位置：只有 HTTP 時放 controller，還有 Socket 時放 service。"
 tags:
   - "軟體架構"
 ---
@@ -99,7 +99,7 @@ async getOrder(request, response) {
 
 ## 情境二：有多個入口
 
-除了 HTTP，還有 Socket、排程等入口時，授權放在 service，規則只寫一次。
+除了 HTTP，還有 Socket 等入口時，授權放在 service，規則只寫一次。
 
 ### 如果還寫在 controller
 
@@ -423,4 +423,6 @@ describe("認證：兩個入口各自處理", () => {
 
 ## 結論
 
-只有單一個入口（例如 HTTP），就放 controller，有多個入口就放 service。沒有絕對的對錯，只是設計架構上的取捨，畢竟每個方案都有優點跟缺點。
+只看角色就能決定的檢查，可以在入口先擋掉。要看是哪一筆資料的檢查，再看有幾個入口：只有單一個入口（例如 HTTP），就放 controller，有多個入口就放 service。
+
+沒有絕對的對錯，只是設計架構上的取捨，畢竟每個方案都有優點跟缺點。
