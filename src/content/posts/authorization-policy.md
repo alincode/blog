@@ -95,28 +95,7 @@ return { ...order, canCancel: canCancelOrder(operator, order) };
 
 ### 整理成 policy 檔
 
-需求繼續增加：查看、取消、修改收件地址、退款，每個動作能做的人都不太一樣。規則如果散在各個 service 裡，想回答「客服到底能對訂單做什麼」，得翻遍整個專案。集中到一個檔案，一眼就能對照：
-
-```ts
-// order.policy.ts
-import { isStaff, type Operator } from "./types";
-
-const isOwner = (operator: Operator, order: Order) =>
-  order.userId === operator.id;
-const isOwnerOrStaff = (operator: Operator, order: Order) =>
-  isStaff(operator) || isOwner(operator, order);
-
-export const orderPolicy = {
-  view: isOwnerOrStaff, // 本人或客服
-  cancel: isOwnerOrStaff, // 本人或客服
-  updateAddress: isOwner, // 只有本人
-  refund: isStaff, // 只有客服
-};
-```
-
-前面的退款和取消，這時就改成呼叫 `orderPolicy.refund`、`orderPolicy.cancel`。
-
-## 多個 policy 怎麼管理
+需求繼續增加：查看、取消、修改收件地址、退款，每個動作能做的人都不太一樣。規則如果散在各個 service 裡，想回答「客服到底能對訂單做什麼」，得翻遍整個專案。集中起來，一眼就能對照。
 
 常見的做法是一種資源一個 policy 檔，每個動作一個方法。很多框架都有類似的概念，例如 [NestJS](https://docs.nestjs.com/security/authorization)。
 
@@ -192,6 +171,8 @@ async cancel(orderId: string, operator: Operator) {
   // 取消訂單的流程…
 }
 ```
+
+前面的退款，這時也改成呼叫 `orderPolicy.refund`。
 
 ## 授權和商業規則要分開
 
