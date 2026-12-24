@@ -241,7 +241,7 @@ class AuthService {
 
 認證和格式檢查放在 controller，商業規則放在 service，各做一次，不重複也不遺漏。
 
-如果 controller 跟 service 都在做值的檢查，不但重工，還可能哪天兩邊都以為對方做了，結果根本沒人檢查，所以遊戲規則要先講好。
+如果 controller 跟 service 都在做值的檢查，就是重工。如果沒講好由誰做，則可能兩邊都以為對方做了，結果根本沒人檢查。所以遊戲規則要先講好。
 
 ### 易於測試
 
@@ -503,7 +503,7 @@ describe("AuthController.register", () => {
 
 - 跟 HTTP 有關的（格式檢查、認證、回應格式與 status code），放 controller。
 - 跟 HTTP 無關的（商業規則、資料庫存取、物件生成），放 service。
-- 授權：只有一個入口放 controller，多個入口放 service。
+- 授權：原則上只有一個入口放 controller，多個入口放 service。
 
 每個 Pattern 都是前輩為了解決問題而演變出來的，多讀一些，就可以少踩一些雷。多希望我能更早領悟這個道理。
 
