@@ -1,14 +1,19 @@
 ---
 title: "Controller 與 Service 的職責：程式碼該放哪一層？"
 pubDatetime: 2016-03-11T00:00:00+08:00
-modDatetime: 2026-12-24T19:30:00+08:00
-description: "說明 controller 與 service 各自的責任：controller 負責格式檢查、認證與 HTTP 回應，service 負責授權、商業規則與資料庫存取，並以註冊與聊天室為例，說明這樣分層對重用與測試的好處。"
+modDatetime: 2026-12-22T20:00:00+08:00
+description: "說明 controller 與 service 各自的責任：controller 負責格式檢查與 HTTP 回應，service 負責商業規則與資料庫存取，並以註冊為例，說明這樣分層對重用與測試的好處。"
 tags:
-  - "後端"
   - "軟體架構"
 ---
 
 > 這是一篇舊文重寫。我的 Blog 已經砍掉重練，我刪掉了大量的過時文章，將覺得還有價值的文章重寫了一次，這篇是其中之一。
+
+這個主題分成三篇：
+
+1. Controller 與 Service 的職責（本篇）
+2. [授權檢查該放 Controller 還是 Service？](/blog/posts/authorization-controller-or-service/)
+3. [授權規則變多時，什麼時候該抽成 Policy？](/blog/posts/authorization-policy/)
 
 controller 和 service 的職責，是最基本、卻也最容易搞混的分層。不管寫了幾年的 code，總是會看到應該寫在 service 的邏輯放在 controller 中，或是應該寫在 controller 的 code 寫在 service 裡。
 
@@ -16,7 +21,7 @@ controller 和 service 的職責，是最基本、卻也最容易搞混的分層
 
 ## controller 的責任
 
-controller 的責任主要包含：做基本格式檢查、認證、簡單的存取檢查（留 controller 或 middleware）、決定 HTTP 回應與接 Error、只傳內容物給 service，並避免在 controller 實作商業邏輯。
+controller 的責任主要包含：做基本格式檢查、決定 HTTP 回應與接 Error、只傳內容物給 service，並避免在 controller 實作商業邏輯。
 
 ### 輸入值格式檢查
 
@@ -28,43 +33,32 @@ controller 的責任主要包含：做基本格式檢查、認證、簡單的存
 - `page`、`limit` 是數字且大於 0，`limit` 不能超過上限（例如 100）
 - `orderId` 符合 UUID 格式
 
-### API 認證檢查
+格式檢查跟入口有關，email 從 Socket 進來一樣要檢查。有多個入口時，可以把格式規則抽成共用的 schema，各入口自己呼叫。
 
-確認呼叫這個 API 的人是誰，也就是使用者是否已登入，例如是不是有效的 JWT Token。token 放在 request header 的 `Authorization`：
-
-```http
-GET /api/users/1 HTTP/1.1
-Host: api.example.com
-Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIiwiZXhwIjoxNzY2NTY2ODAwfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c
-```
-
-controller 要檢查的是：有沒有帶 `Authorization` header、格式是不是 `Bearer <token>`、簽章是否正確、是否已過期（`exp`）。沒有帶或驗證失敗，回 `401 Unauthorized`。
-
-驗證通過後，就知道「目前是誰」（例如 `req.user`）。
-
-### API 存取檢查
-
-確認「這個 API 能被誰呼叫」，例如 `GET /api/users/1` 查詢的 profile 是自己的，還是別人的：
+以下用 [Zod](https://zod.dev/) 示範，HTTP 和 Socket 共用同一份 `registerSchema`，只有失敗時的回應不同：
 
 ```ts
-if (req.user.id !== req.params.id) {
-  return res.status(403).json({ message: "Forbidden" });
+import { z } from "zod";
+
+// 格式規則只寫一次
+const registerSchema = z.object({
+  email: z.string().includes("@"),
+  password: z.string().min(8),
+});
+const INVALID_FORMAT = "Invalid email or password format";
+
+// HTTP controller：檢查 request.body，失敗回 400
+const result = registerSchema.safeParse(request.body);
+if (!result.success) {
+  return response.status(400).json({ message: INVALID_FORMAT });
 }
+
+// Socket gateway：檢查收到的 payload，失敗送出 error 事件
+const result = registerSchema.safeParse(payload);
+if (!result.success) return socket.emit("error", INVALID_FORMAT);
 ```
 
-這類檢查只需要 token 和 URL 參數就能判斷，不涉及業務規則，所以簡單的存取檢查留在 controller（或 middleware）。
-
-這個做法的取捨是：
-
-- 優點：
-  - 符合很多框架的慣例（middleware、guard、policy）
-  - 不需要查資料就能擋，早早回 403，service 不用處理這種請求
-  - service 可以更乾淨
-- 缺點：
-  - 規則散在兩層，要靠團隊約定「什麼算存取檢查、什麼算業務授權」，界線是模糊的
-  - 規則變複雜時，可以再搬進 service
-
-至於「這個人能不能做這項業務動作」，屬於商業規則，放在 service，見下面「業務授權」。另一種做法是把授權全放 service，見文末的補充。
+完整的 controller 寫法，在下面的「範例：註冊（controller）」。
 
 ### 決定 HTTP 回應與接 Error
 
@@ -73,29 +67,29 @@ if (req.user.id !== req.params.id) {
 - User table 有非常多欄位，就算 `GET /api/users/1` 成功，response body 也不該回傳 User 的全部欄位，需要過濾掉不必要的資訊（例如密碼雜湊）
 
 ```ts
-async getUser(req: any, res: any) {
+async getUser(request: any, response: any) {
   try {
-    const user = await this.userService.getById(req.params.id);
+    const user = await this.userService.getById(request.params.id);
     if (!user) {
-      return res.status(404).json({ message: "User not found" });
+      return response.status(404).json({ message: "User not found" });
     }
 
     // 只回傳需要的欄位，不回傳 passwordHash
     const { id, email, username } = user;
-    return res.status(200).json({ data: { id, email, username } });
-  } catch (e) {
-    return res.status(500).json({ message: "Internal server error" });
+    return response.status(200).json({ data: { id, email, username } });
+  } catch (error) {
+    return response.status(500).json({ message: "Internal server error" });
   }
 }
 ```
 
 ### 只傳內容物給 service
 
-呼叫 service 時，只傳內容物（Object Data 或簡單型別值）。除非牽涉到 session、cookie 或 request header 等特定邏輯，否則不應該把整個 `req` 物件直接傳給 service，這樣會讓測試變得困難，也不利於共用（例如未來從 HTTP 改接 Socket 時）。
+呼叫 service 時，只傳內容物（Object Data 或簡單型別值）。牽涉到 session、cookie 或 request header 等特定邏輯，應該要把需要的內容物拿出來再傳給 service，否則這樣會讓測試變得困難，也不利於共用（例如未來從 HTTP 改接 Socket 時）。
 
 ```ts
-OrderService.create(req); // (X)
-OrderService.create(req.order); // (O)
+OrderService.create(request); // (X)
+OrderService.create(request.body.order); // (O)
 ```
 
 ### 避免在 controller 實作商業邏輯
@@ -109,30 +103,25 @@ OrderService.create(req.order); // (O)
 class AuthController {
   constructor(private readonly authService: AuthService) {}
 
-  async register(req: any, res: any) {
-    const { email, password } = req.body ?? {};
-
+  async register(request: any, response: any) {
     // 格式檢查（有沒有填、型別、基本格式）
-    if (
-      typeof email !== "string" ||
-      !email.includes("@") ||
-      typeof password !== "string" ||
-      password.length < 8
-    ) {
-      return res
-        .status(400)
-        .json({ message: "Invalid email or password format" });
+    const result = registerSchema.safeParse(request.body);
+    if (!result.success) {
+      return response.status(400).json({ message: INVALID_FORMAT });
     }
+    const { email, password } = result.data;
 
     try {
-      // 只傳 email、password，不傳 req
+      // 只傳 email、password，不傳 request
       const created = await this.authService.register(email, password);
-      return res.status(201).json({ data: created });
-    } catch (e: any) {
-      if (e?.message === "EMAIL_ALREADY_REGISTERED") {
-        return res.status(409).json({ message: "Email already registered" });
+      return response.status(201).json({ data: created });
+    } catch (error: any) {
+      if (error?.message === "EMAIL_ALREADY_REGISTERED") {
+        return response
+          .status(409)
+          .json({ message: "Email already registered" });
       }
-      return res.status(500).json({ message: "Internal server error" });
+      return response.status(500).json({ message: "Internal server error" });
     }
   }
 }
@@ -140,44 +129,27 @@ class AuthController {
 
 ## service 的責任
 
-service 的責任主要包含：商業邏輯、業務授權（誰能做這項業務動作）、建立物件時套用預設值與規則，以及與資料庫溝通。
+service 的責任主要包含：商業邏輯、建立物件時套用預設值與規則，以及與資料庫溝通。
 
 ### 商業邏輯
 
-商業邏輯，指的是「就算沒有這套系統，這家公司本來就要遵守的規則」。滿 1000 元免運、VIP 有折扣、庫存不足不能下單、已出貨的訂單不能取消、訂單成立要寄通知信，這些是公司的商業決定，不是技術決定。
+商業邏輯，指的是「就算沒有這套系統，這家公司本來就要遵守的規則」。滿 1000 元免運、VIP 有折扣、庫存不足不能下單、已出貨的訂單不能取消、訂單成立要通知客戶，這些是公司的商業決定，不是技術決定。
 
 常見的商業邏輯有幾類：
 
 - 計算：運費、折扣、稅金、點數回饋、訂單總額
 - 限制條件：庫存夠不夠、優惠券有沒有過期、每人限用一次
-- 與外部溝通：寄信、推播、呼叫金流或物流平台
+- 後續動作：訂單成立要通知客戶、付款成功才能出貨（怎麼寄信、怎麼呼叫金流，則是技術動作）
 
 最簡單的例子是運費：
 
 ```ts
 async getShippingFee(user: User, order: Order) {
   const isVip = await this.userService.isVip(user);
-  if (order.paymentTotalAmount > 1000 || isVip) {
+  if (order.paymentTotalAmount >= 1000 || isVip) {
     return 0; // 免運
   }
   return 70;
-}
-```
-
-### 業務授權
-
-認證只確認「你是誰」，「你能不能做這項業務動作」是授權，是商業規則的一部分。例如 `POST /api/orders/{orderId}/cancel`：雖然訂單是本人的，但不代表本人有權限取消訂單，這可能是只有客服員工才能做的行為。
-
-這類規則放在 service，而不是 controller。原因是不管請求從 HTTP 還是 Socket 進來，規則都應該一樣，放在 controller 的話，換一種傳輸協定就可能繞過去。
-
-```ts
-async cancel(orderId: string, operator: { id: string; role: "customer" | "staff" }) {
-  if (operator.role !== "staff") {
-    throw new Error("FORBIDDEN"); // controller 負責轉成 403
-  }
-
-  const order = await this.orderDao.findById(orderId);
-  // 取消訂單的流程…
 }
 ```
 
@@ -189,7 +161,7 @@ async cancel(orderId: string, operator: { id: string; role: "customer" | "staff"
 class UserService {
   constructor(private readonly roleService: RoleService) {}
 
-  async buildNewUser(params: NewUserParams, source: "web" | "admin") {
+  async buildNewUser(params: NewUserParams, source: "member" | "admin") {
     const email = params.email.toLowerCase(); // email 一律轉小寫
     const role = await this.roleService.getDefaultRole(source); // 依註冊來源決定預設角色
 
@@ -234,7 +206,7 @@ class UserService {
     return user !== null;
   }
 
-  async createUser(params: NewUserParams, source: "web" | "admin") {
+  async createUser(params: NewUserParams, source: "member" | "admin") {
     const newUser = await this.buildNewUser(params, source); // 上一節的 buildNewUser
     return this.userDao.create(newUser);
   }
@@ -256,7 +228,10 @@ class AuthService {
       throw new Error("EMAIL_ALREADY_REGISTERED");
     }
 
-    const user = await this.userService.createUser({ email, password }, "web");
+    const user = await this.userService.createUser(
+      { email, password },
+      "member"
+    );
     return { id: user.id, email: user.email };
   }
 }
@@ -266,13 +241,13 @@ class AuthService {
 
 ### 職責分明，規則只放一個地方
 
-認證、存取檢查和格式檢查放在 controller，業務授權和商業規則放在 service，各做一次，不重複也不遺漏。
+格式檢查放在 controller，商業規則放在 service，各做一次，不重複也不遺漏。
 
-如果 controller 跟 service 都在做值的檢查，不但重工，還可能哪天兩邊都以為對方做了，結果根本沒人檢查，所以遊戲規則要先講好。
+如果 controller 跟 service 都在做值的檢查，就是重工。如果沒講好由誰做，則可能兩邊都以為對方做了，結果根本沒人檢查。所以遊戲規則要先講好。
 
 ### 易於測試
 
-把 `req` 物件留在 controller 層級，寫 service 和 controller 的測試時，都會簡單很多。以下測試使用 Vitest，`vi.fn()` 是建立假的函式；如果你用的是 Jest，把 `vi` 換成 `jest` 即可。
+把 request 物件留在 controller 層級，寫 service 和 controller 的測試時，都會簡單很多。以下測試使用 Vitest，`vi.fn()` 是建立假的函式；如果你用的是 Jest，把 `vi` 換成 `jest` 即可。
 
 service 的測試不需要組出假的 request，直接傳 email 和 password 就好，`UserService` 換成假的：
 
@@ -297,24 +272,24 @@ controller 的測試則把 service 換成假的，只確認格式檢查和 HTTP 
 
 ```ts
 const createMockResponse = () => {
-  const res: any = {};
-  res.status = vi.fn().mockReturnValue(res);
-  res.json = vi.fn().mockReturnValue(res);
-  return res;
+  const response: any = {};
+  response.status = vi.fn().mockReturnValue(response);
+  response.json = vi.fn().mockReturnValue(response);
+  return response;
 };
 
 describe("AuthController.register", () => {
   it("email 格式錯誤時回 400，而且不會呼叫 service", async () => {
     const authService = { register: vi.fn() };
     const controller = new AuthController(authService as any);
-    const res = createMockResponse();
+    const response = createMockResponse();
 
     await controller.register(
       { body: { email: "not-an-email", password: "12345678" } },
-      res
+      response
     );
 
-    expect(res.status).toHaveBeenCalledWith(400);
+    expect(response.status).toHaveBeenCalledWith(400);
     expect(authService.register).not.toHaveBeenCalled();
   });
 });
@@ -322,72 +297,347 @@ describe("AuthController.register", () => {
 
 ### 換傳輸協定不用重寫
 
-HTTP 只是其中一種傳輸協定。以聊天室的 `sendMessage` 為例，HTTP 和 Socket 都可以送訊息，兩種傳輸協定的處理方式不同，但「是不是房間成員、存訊息、廣播給房間」是同一件事，由 `chatService` 共用：
+HTTP 只是其中一種傳輸協定。不把 request 傳給 service，那改接 Socket 時就可以直接共用。
 
-```ts
-// HTTP controller：POST /api/rooms/:roomId/messages
-async sendMessage(req, res) {
-  const { text } = req.body;
-  if (typeof text !== "string") return res.status(400).end();
+## 補充：API 認證檢查
 
-  await chatService.sendMessage(req.params.roomId, req.user.id, text);
-  return res.status(201).end();
-}
+確認呼叫這個 API 的人是誰，也就是使用者是否已登入，例如是不是有效的 JWT Token。token 放在 request header 的 `Authorization`：
 
-// Socket gateway：socket.emit("sendMessage", { roomId, text })
-async onSendMessage(socket, { roomId, text }) {
-  if (typeof text !== "string") return socket.emit("error", "Invalid text");
-
-  await chatService.sendMessage(roomId, socket.data.userId, text);
-}
+```http
+GET /api/users/1 HTTP/1.1
+Host: api.example.com
+Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIiwiZXhwIjoxNzY2NTY2ODAwfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c
 ```
 
-兩種傳輸協定各自檢查格式、決定怎麼回應（HTTP 回 status code，Socket 發 `error` 事件），`chatService.sendMessage` 完全不用改。因為「是不是房間成員」的授權規則在 service 裡，Socket 也不會繞過它。
+這一步通常寫成 controller 之前的 middleware，要檢查的是：有沒有帶 `Authorization` header、格式是不是 `Bearer <token>`、簽章是否正確、是否已過期（`exp`）。沒有帶或驗證失敗，回 `401 Unauthorized`。
+
+驗證通過後，就知道「目前是誰」（例如 `request.user`）。
+
+認證不是 controller 的工作。middleware 是請求進到 controller 之前先執行的函式，通過就呼叫 `next()` 交給下一步；不通過就直接回應，controller 完全不會執行。以 Express 為例：
+
+```ts
+// middleware：只做認證
+function authenticate(request: any, response: any, next: () => void) {
+  try {
+    const token = request.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
+    request.user = verifyToken(token); // 檢查簽章和有沒有過期
+    next();
+  } catch {
+    response.status(401).end();
+  }
+}
+
+// 路由：先經過 middleware，通過才到 controller
+router.get("/api/users/:id", authenticate, (request, response) =>
+  userController.getUser(request, response)
+);
+```
 
 ## 結論
 
 判斷程式該放哪裡，我現在會問自己：
 
-- 跟 HTTP 有關的（格式檢查、認證與 API 存取檢查、回應格式與 status code），放 controller。
-- 跟 HTTP 無關的（業務動作的授權、商業規則、資料庫存取、物件生成），放 service。
+- 跟入口有關的（格式檢查、回應格式與 status code），放 controller。
+- 認證放在 controller 之前的 middleware。
+- 跟入口無關的（商業規則、資料庫存取、物件生成），放 service。
+- 授權：原則上 service 方法只有一個地方呼叫就放 controller，有多個地方呼叫就放 service。
 
 每個 Pattern 都是前輩為了解決問題而演變出來的，多讀一些，就可以少踩一些雷。多希望我能更早領悟這個道理。
-
-## 補充：授權全放 service
-
-另一種做法是所有授權（包含自己或別人的 profile）都放 service。
-
-以前面的 `GET /api/users/1` 為例，controller 只把「目前使用者」交給 service，不再自己比對 id：
-
-```ts
-// controller
-const profile = await userService.getProfile(req.params.id, {
-  id: req.user.id,
-});
-```
-
-```ts
-// service
-async getProfile(id: string, operator: { id: string }) {
-  if (operator.id !== id) {
-    throw new Error("FORBIDDEN"); // controller 負責轉成 403
-  }
-
-  return this.userDao.findById(id);
-}
-```
-
-- 優點：
-  - 規則只有一個地方，不管從 HTTP、Socket 還是排程進來都一致，不會因為少寫某個入口而繞過
-  - controller 最單純，只有格式檢查、認證、回應
-  - 授權規則可以在 service 層直接單元測試
-- 缺點：
-  - service 的方法簽章都要多帶「目前使用者」，連單純的 `getProfile(id)` 都要多傳 `operator`
-  - 明明只比對 `req.user.id` 和 URL 的 id，卻要進到 service 才擋，被拒絕的請求走比較長的路
-  - 「service 不認識 HTTP」的邊界變模糊，operator 從哪來、什麼是 403，容易混在一起
-
-沒有絕對的對錯，重點是團隊要有一致的約定。
 
 ## 延伸閱讀
 
 想了解更多，可以看看 [Clean Code](http://www.books.com.tw/products/0010579897)。如果覺得 Clean Code 太厚，可以先看比較薄的 [Kent Beck 的實作模式](http://www.books.com.tw/products/0010611737)，裡面談的東西好像都可以馬上運用在工作中。
+
+## 完整可執行範例
+
+上面的範例是片段。下面這個檔案包含註冊的 controller、service、Dao、認證 middleware 和測試，資料庫和外部套件用假的代替，可以直接執行。需要 Node.js 22.12 以上：
+
+```bash
+npm init -y
+npm pkg set type=module
+npm install zod
+npm install -D vitest
+npx vitest run
+```
+
+<details>
+<summary>展開 register.test.ts</summary>
+
+```ts
+import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+
+// ---- 假的資料庫與外部函式（實際專案換成你的 ORM 和雜湊套件） ----
+type NewUserParams = {
+  email: string;
+  password: string;
+  username?: string;
+  subscription?: boolean;
+};
+type NewUser = {
+  email: string;
+  username: string;
+  passwordHash: string;
+  roleId: string;
+  subscription: boolean;
+};
+type User = NewUser & { id: string };
+
+const users: User[] = [];
+const db = {
+  users: {
+    async findOne({ where }: { where: { email: string } }) {
+      return users.find(user => user.email === where.email) ?? null;
+    },
+    async create(newUser: NewUser) {
+      const user = { id: String(users.length + 1), ...newUser };
+      users.push(user);
+      return user;
+    },
+  },
+};
+const hashPassword = async (password: string) => `hashed:${password}`;
+
+// ---- Dao 與 service ----
+class UserDao {
+  async findByEmail(email: string) {
+    return db.users.findOne({ where: { email } });
+  }
+
+  async create(user: NewUser) {
+    return db.users.create(user);
+  }
+}
+
+class RoleService {
+  async getDefaultRole(source: "member" | "admin") {
+    return { id: `${source}-role` };
+  }
+}
+
+class UserService {
+  constructor(
+    private readonly userDao: UserDao,
+    private readonly roleService: RoleService
+  ) {}
+
+  async existsByEmail(email: string) {
+    const user = await this.userDao.findByEmail(email.toLowerCase());
+    return user !== null;
+  }
+
+  async buildNewUser(params: NewUserParams, source: "member" | "admin") {
+    const email = params.email.toLowerCase();
+    const role = await this.roleService.getDefaultRole(source);
+
+    return {
+      email,
+      username: params.username ?? email.split("@")[0],
+      passwordHash: await hashPassword(params.password),
+      roleId: role.id,
+      subscription: params.subscription ?? false,
+    };
+  }
+
+  async createUser(params: NewUserParams, source: "member" | "admin") {
+    const newUser = await this.buildNewUser(params, source);
+    return this.userDao.create(newUser);
+  }
+}
+
+class AuthService {
+  constructor(private readonly userService: UserService) {}
+
+  async register(email: string, password: string) {
+    const exists = await this.userService.existsByEmail(email);
+    if (exists) {
+      throw new Error("EMAIL_ALREADY_REGISTERED");
+    }
+
+    const user = await this.userService.createUser(
+      { email, password },
+      "member"
+    );
+    return { id: user.id, email: user.email };
+  }
+}
+
+// ---- middleware ----
+// 假的 token 驗證（實際專案換成 JWT 套件）
+function verifyToken(token?: string) {
+  if (token !== "valid-token") throw new Error("INVALID_TOKEN");
+  return { id: "1" };
+}
+
+function authenticate(request: any, response: any, next: () => void) {
+  try {
+    const token = request.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
+    request.user = verifyToken(token); // 檢查簽章和有沒有過期
+    next();
+  } catch {
+    response.status(401).end();
+  }
+}
+
+// ---- 格式規則 ----
+// 格式規則只寫一次
+const registerSchema = z.object({
+  email: z.string().includes("@"),
+  password: z.string().min(8),
+});
+const INVALID_FORMAT = "Invalid email or password format";
+
+// ---- controller ----
+class AuthController {
+  constructor(private readonly authService: AuthService) {}
+
+  async register(request: any, response: any) {
+    const result = registerSchema.safeParse(request.body);
+    if (!result.success) {
+      return response.status(400).json({ message: INVALID_FORMAT });
+    }
+    const { email, password } = result.data;
+
+    try {
+      const created = await this.authService.register(email, password);
+      return response.status(201).json({ data: created });
+    } catch (error: any) {
+      if (error?.message === "EMAIL_ALREADY_REGISTERED") {
+        return response
+          .status(409)
+          .json({ message: "Email already registered" });
+      }
+      return response.status(500).json({ message: "Internal server error" });
+    }
+  }
+}
+
+// ---- Socket gateway：共用同一份格式規則 ----
+class AuthGateway {
+  constructor(private readonly authService: AuthService) {}
+
+  async onRegister(socket: any, payload: unknown) {
+    const result = registerSchema.safeParse(payload);
+    if (!result.success) return socket.emit("error", INVALID_FORMAT);
+
+    const { email, password } = result.data;
+    try {
+      const created = await this.authService.register(email, password);
+      socket.emit("registered", created);
+    } catch (error: any) {
+      // 只回已知的錯誤，其他（例如資料庫錯誤）不外洩
+      const isKnown = error?.message === "EMAIL_ALREADY_REGISTERED";
+      socket.emit("error", isKnown ? error.message : "Internal server error");
+    }
+  }
+}
+
+// ---- 測試 ----
+const createMockResponse = () => {
+  const response: any = {};
+  response.status = vi.fn().mockReturnValue(response);
+  response.json = vi.fn().mockReturnValue(response);
+  response.end = vi.fn().mockReturnValue(response);
+  return response;
+};
+
+describe("AuthService.register", () => {
+  it("email 已註冊時丟出 EMAIL_ALREADY_REGISTERED", async () => {
+    const userService = {
+      existsByEmail: vi.fn().mockResolvedValue(true),
+      createUser: vi.fn(),
+    };
+    const authService = new AuthService(userService as any);
+
+    await expect(
+      authService.register("a@example.com", "12345678")
+    ).rejects.toThrow("EMAIL_ALREADY_REGISTERED");
+    expect(userService.createUser).not.toHaveBeenCalled();
+  });
+});
+
+describe("AuthController.register", () => {
+  it("email 格式錯誤時回 400，而且不會呼叫 service", async () => {
+    const authService = { register: vi.fn() };
+    const controller = new AuthController(authService as any);
+    const response = createMockResponse();
+
+    await controller.register(
+      { body: { email: "not-an-email", password: "12345678" } },
+      response
+    );
+
+    expect(response.status).toHaveBeenCalledWith(400);
+    expect(authService.register).not.toHaveBeenCalled();
+  });
+
+  it("第一次註冊回 201，同一個 email 再註冊回 409", async () => {
+    const userService = new UserService(new UserDao(), new RoleService());
+    const controller = new AuthController(new AuthService(userService));
+    const request = { body: { email: "A@example.com", password: "12345678" } };
+
+    const first = createMockResponse();
+    await controller.register(request, first);
+    expect(first.status).toHaveBeenCalledWith(201);
+
+    const second = createMockResponse();
+    await controller.register(request, second);
+    expect(second.status).toHaveBeenCalledWith(409);
+  });
+});
+
+describe("共用 registerSchema", () => {
+  const invalid = { email: "not-an-email", password: "12345678" };
+
+  it("Socket 格式錯誤時送出 error", async () => {
+    const authService = { register: vi.fn() };
+    const gateway = new AuthGateway(authService as any);
+    const socket = { emit: vi.fn() };
+
+    await gateway.onRegister(socket, invalid);
+
+    expect(socket.emit).toHaveBeenCalledWith("error", INVALID_FORMAT);
+    expect(authService.register).not.toHaveBeenCalled();
+  });
+
+  it("格式正確時兩個入口都呼叫 service", async () => {
+    const authService = { register: vi.fn().mockResolvedValue({ id: "1" }) };
+    const valid = { email: "b@example.com", password: "12345678" };
+
+    await new AuthController(authService as any).register(
+      { body: valid },
+      createMockResponse()
+    );
+    await new AuthGateway(authService as any).onRegister(
+      { emit: vi.fn() },
+      valid
+    );
+
+    expect(authService.register).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("authenticate middleware", () => {
+  it("沒帶 token 回 401，不會往下走", () => {
+    const response = createMockResponse();
+    const next = vi.fn();
+
+    authenticate({ headers: {} }, response, next);
+
+    expect(response.status).toHaveBeenCalledWith(401);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it("token 正確就設定 request.user，並呼叫 next", () => {
+    const request: any = { headers: { authorization: "Bearer valid-token" } };
+    const next = vi.fn();
+
+    authenticate(request, createMockResponse(), next);
+
+    expect(request.user).toEqual({ id: "1" });
+    expect(next).toHaveBeenCalled();
+  });
+});
+```
+
+</details>
