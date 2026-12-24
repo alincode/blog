@@ -24,8 +24,6 @@ controller 的責任主要包含：做基本格式檢查、API 權限檢查、�
 - `page`、`limit` 是數字且大於 0，`limit` 不能超過上限（例如 100）
 - `orderId` 符合 UUID 格式
 
-庫存夠不夠、email 有沒有註冊過這類要查資料才知道的規則，屬於商業規則，要交給 service。
-
 ### API 權限檢查
 
 呼叫這個 API 的人，有沒有權利做這些行為。例如：
@@ -78,45 +76,10 @@ OrderService.create(req.order); // (O)
 
 註冊時要檢查 email 有沒有註冊過，這是商業邏輯。controller 直接呼叫 `authService.register(email, password)`，由 `AuthService` 內部去呼叫 `UserService.existsByEmail(email)`，而不是在 controller 裡自己先呼叫 `userService.existsByEmail(email)` 再決定要不要註冊。
 
-### 完整範例：註冊
+### 範例：註冊
 
 ```ts
-// 1. UserService：負責與使用者資料相關的查詢／建立（或呼叫 DAO）
-class UserService {
-  private users = new Set<string>(); // 模擬 DB
-
-  async existsByEmail(email: string): Promise<boolean> {
-    return this.users.has(email.toLowerCase());
-  }
-
-  async createUser(
-    email: string,
-    passwordHash: string
-  ): Promise<{ id: string; email: string }> {
-    const normalized = email.toLowerCase();
-    this.users.add(normalized);
-    return { id: String(this.users.size), email: normalized };
-  }
-}
-
-// 2. AuthService：負責註冊流程，內部呼叫 UserService 檢查重複
-class AuthService {
-  constructor(private readonly userService: UserService) {}
-
-  async register(email: string, password: string) {
-    const exists = await this.userService.existsByEmail(email);
-    if (exists) {
-      throw new Error("EMAIL_ALREADY_REGISTERED");
-    }
-
-    const passwordHash = `hashed:${password}`; // 實務上請用 argon2 / bcrypt
-    const user = await this.userService.createUser(email, passwordHash);
-
-    return { id: user.id, email: user.email };
-  }
-}
-
-// 3. AuthController：做基本格式檢查、只傳內容物給 service、決定 HTTP 回應與接 Error
+// AuthController：做基本格式檢查、只傳內容物給 service、決定 HTTP 回應與接 Error
 class AuthController {
   constructor(private readonly authService: AuthService) {}
 
@@ -164,6 +127,45 @@ getServiceFee: async (user, order) => {
     return 70;
   }
 };
+```
+
+### 範例：註冊
+
+```ts
+// UserService：負責與使用者資料相關的查詢／建立（或呼叫 DAO）
+class UserService {
+  private users = new Set<string>(); // 模擬 DB
+
+  async existsByEmail(email: string): Promise<boolean> {
+    return this.users.has(email.toLowerCase());
+  }
+
+  async createUser(
+    email: string,
+    passwordHash: string
+  ): Promise<{ id: string; email: string }> {
+    const normalized = email.toLowerCase();
+    this.users.add(normalized);
+    return { id: String(this.users.size), email: normalized };
+  }
+}
+
+// AuthService：負責註冊流程，內部呼叫 UserService 檢查重複
+class AuthService {
+  constructor(private readonly userService: UserService) {}
+
+  async register(email: string, password: string) {
+    const exists = await this.userService.existsByEmail(email);
+    if (exists) {
+      throw new Error("EMAIL_ALREADY_REGISTERED");
+    }
+
+    const passwordHash = `hashed:${password}`; // 實務上請用 argon2 / bcrypt
+    const user = await this.userService.createUser(email, passwordHash);
+
+    return { id: user.id, email: user.email };
+  }
+}
 ```
 
 ### 複雜的物件生成
