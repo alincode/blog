@@ -58,12 +58,63 @@ if (currentUser.role !== "staff" && !isOwner) throw new Error("FORBIDDEN");
 | 簡單、重複兩三處                   | 抽成一個函式     |
 | 條件很多，或同一資源有一堆動作規則 | 整理成 policy 檔 |
 
-重複也是抽出來的理由。例如「誰能取消訂單」（本人或客服）很簡單，但取消訂單、批次取消、查詢訂單時回傳的 `canCancel` 都會用到。改的時候漏掉一處，就會出現「按鈕看得到、按下去卻 403」。這時抽成一個函式就夠了：
+下面都用訂單當例子，看規則怎麼一步步長大。
+
+### 直接寫 `if`
+
+「只有客服可以退款」。條件只有一個，也只有退款這個地方會用到：
+
+```ts
+async refund(orderId: string, operator: Operator) {
+  if (operator.role !== "staff") throw new Error("FORBIDDEN");
+  // 退款的流程…
+}
+```
+
+規則和用它的程式放在一起，一眼就看完了。
+
+### 抽成一個函式
+
+「本人或客服可以取消訂單」也很簡單，但取消訂單、批次取消、查詢訂單時回傳的 `canCancel` 都會用到。改的時候漏掉一處，就會出現「按鈕看得到、按下去卻 403」。這時抽成一個函式就夠了：
 
 ```ts
 const canCancelOrder = (operator: Operator, order: Order) =>
   operator.role === "staff" || order.userId === operator.id;
+
+// 取消訂單
+if (!canCancelOrder(operator, order)) throw new Error("FORBIDDEN");
+
+// 批次取消：有一筆不能取消，整批都擋下
+if (!orders.every(order => canCancelOrder(operator, order))) {
+  throw new Error("FORBIDDEN");
+}
+
+// 查詢訂單：告訴前端要不要顯示取消按鈕
+return { ...order, canCancel: canCancelOrder(operator, order) };
 ```
+
+### 整理成 policy 檔
+
+需求繼續增加：查看、取消、修改收件地址、退款，每個動作能做的人都不太一樣。規則如果散在各個 service 裡，想回答「客服到底能對訂單做什麼」，得翻遍整個專案。集中到一個檔案，一眼就能對照：
+
+```ts
+// order.policy.ts
+import { isStaff, type Operator } from "./types";
+
+const isOwner = (operator: Operator, order: Order) =>
+  order.userId === operator.id;
+const isOwnerOrStaff = (operator: Operator, order: Order) =>
+  isStaff(operator) || isOwner(operator, order);
+
+export const orderPolicy = {
+  view: isOwnerOrStaff, // 本人或客服
+  cancel: isOwnerOrStaff, // 本人或客服
+  updateAddress: isOwner, // 只有本人
+  refund: isStaff, // 只有客服
+};
+```
+
+前面的退款和取消，這時就改成呼叫 `orderPolicy.refund`、`orderPolicy.cancel`。
 
 ## 多個 policy 怎麼管理
 
@@ -88,18 +139,7 @@ export type Operator = { id: string; role: "customer" | "staff" };
 export const isStaff = (operator: Operator) => operator.role === "staff";
 ```
 
-```ts
-// order.policy.ts
-import { isStaff, type Operator } from "./types";
-
-const isOwnerOrStaff = (operator: Operator, order: Order) =>
-  isStaff(operator) || order.userId === operator.id;
-
-export const orderPolicy = {
-  view: isOwnerOrStaff,
-  cancel: isOwnerOrStaff,
-};
-```
+`order.policy.ts` 就是上一節那個檔案，其他資源照同樣的寫法：
 
 ```ts
 // user.policy.ts
@@ -165,12 +205,16 @@ type Order = { id: string; userId: string; status: "paid" | "shipped" };
 const isStaff = (operator: Operator) => operator.role === "staff";
 
 // ---- order.policy.ts ----
+const isOwner = (operator: Operator, order: Order) =>
+  order.userId === operator.id;
 const isOwnerOrStaff = (operator: Operator, order: Order) =>
-  isStaff(operator) || order.userId === operator.id;
+  isStaff(operator) || isOwner(operator, order);
 
 const orderPolicy = {
   view: isOwnerOrStaff,
   cancel: isOwnerOrStaff,
+  updateAddress: isOwner,
+  refund: isStaff,
 };
 
 // ---- user.policy.ts ----
@@ -204,6 +248,28 @@ class OrderService {
   }
 }
 
+// ---- 直接寫 if ----
+async function refund(orderId: string, operator: Operator) {
+  if (operator.role !== "staff") throw new Error("FORBIDDEN");
+  return { orderId, status: "refunded" };
+}
+
+// ---- 抽成一個函式 ----
+const canCancelOrder = (operator: Operator, order: Order) =>
+  operator.role === "staff" || order.userId === operator.id;
+
+function cancelMany(operator: Operator, orders: Order[]) {
+  if (!orders.every(order => canCancelOrder(operator, order))) {
+    throw new Error("FORBIDDEN");
+  }
+  return orders.map(order => order.id);
+}
+
+const getDetail = (operator: Operator, order: Order) => ({
+  ...order,
+  canCancel: canCancelOrder(operator, order),
+});
+
 // ---- 測試 ----
 const orders: Order[] = [
   { id: "order-1", userId: "1", status: "paid" },
@@ -216,6 +282,40 @@ const orderService = new OrderService(orderDao);
 const customer: Operator = { id: "1", role: "customer" };
 const stranger: Operator = { id: "9", role: "customer" };
 const staff: Operator = { id: "2", role: "staff" };
+
+describe("直接寫 if", () => {
+  it("只有客服可以退款", async () => {
+    await expect(refund("order-1", customer)).rejects.toThrow("FORBIDDEN");
+    await expect(refund("order-1", staff)).resolves.toMatchObject({
+      status: "refunded",
+    });
+  });
+});
+
+describe("抽成一個函式", () => {
+  it("批次取消混到別人的訂單，整批擋下", () => {
+    const others: Order = { id: "order-3", userId: "9", status: "paid" };
+
+    expect(() => cancelMany(customer, [orders[0], others])).toThrow(
+      "FORBIDDEN"
+    );
+    expect(cancelMany(staff, [orders[0], others])).toHaveLength(2);
+  });
+
+  it("canCancel 和取消用的是同一條規則", () => {
+    expect(getDetail(customer, orders[0]).canCancel).toBe(true);
+    expect(getDetail(stranger, orders[0]).canCancel).toBe(false);
+  });
+});
+
+describe("policy：每個動作能做的人不同", () => {
+  it("收件地址只有本人能改，退款只有客服能做", () => {
+    expect(orderPolicy.updateAddress(customer, orders[0])).toBe(true);
+    expect(orderPolicy.updateAddress(staff, orders[0])).toBe(false);
+    expect(orderPolicy.refund(customer)).toBe(false);
+    expect(orderPolicy.refund(staff)).toBe(true);
+  });
+});
 
 describe("授權", () => {
   it("客戶不能取消別人的訂單", async () => {
