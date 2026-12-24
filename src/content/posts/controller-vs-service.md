@@ -84,6 +84,26 @@ Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIiwiZXhwI
 
 驗證通過後，就知道「目前是誰」（例如 `request.user`）。
 
+middleware 不是 controller，它是請求進到 controller 之前先執行的函式。通過就呼叫 `next()` 交給下一步；不通過就直接回應，controller 完全不會執行。本文把兩者放在一起講，是因為它們都屬於 HTTP 入口，處理的都是跟 request、response 有關的事。以 Express 為例：
+
+```ts
+// middleware：只做認證
+function authenticate(request: any, response: any, next: () => void) {
+  try {
+    const token = request.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
+    request.user = verifyToken(token); // 檢查簽章和有沒有過期
+    next();
+  } catch {
+    response.status(401).end();
+  }
+}
+
+// 路由：先經過 middleware，通過才到 controller
+router.get("/api/users/:id", authenticate, (request, response) =>
+  userController.getUser(request, response)
+);
+```
+
 ### 決定 HTTP 回應與接 Error
 
 - 決定使用者看到哪種畫面，以及可以得到多少資訊量
@@ -444,6 +464,23 @@ class AuthService {
   }
 }
 
+// ---- middleware ----
+// 假的 token 驗證（實際專案換成 JWT 套件）
+function verifyToken(token?: string) {
+  if (token !== "valid-token") throw new Error("INVALID_TOKEN");
+  return { id: "1" };
+}
+
+function authenticate(request: any, response: any, next: () => void) {
+  try {
+    const token = request.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
+    request.user = verifyToken(token); // 檢查簽章和有沒有過期
+    next();
+  } catch {
+    response.status(401).end();
+  }
+}
+
 // ---- controller ----
 class AuthController {
   constructor(private readonly authService: AuthService) {}
@@ -517,6 +554,7 @@ const createMockResponse = () => {
   const response: any = {};
   response.status = vi.fn().mockReturnValue(response);
   response.json = vi.fn().mockReturnValue(response);
+  response.end = vi.fn().mockReturnValue(response);
   return response;
 };
 
@@ -604,6 +642,28 @@ describe("共用 registerSchema", () => {
     );
 
     expect(authService.register).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("authenticate middleware", () => {
+  it("沒帶 token 回 401，不會往下走", () => {
+    const response = createMockResponse();
+    const next = vi.fn();
+
+    authenticate({ headers: {} }, response, next);
+
+    expect(response.status).toHaveBeenCalledWith(401);
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it("token 正確就設定 request.user，並呼叫 next", () => {
+    const request: any = { headers: { authorization: "Bearer valid-token" } };
+    const next = vi.fn();
+
+    authenticate(request, createMockResponse(), next);
+
+    expect(request.user).toEqual({ id: "1" });
+    expect(next).toHaveBeenCalled();
   });
 });
 ```
