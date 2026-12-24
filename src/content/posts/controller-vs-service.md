@@ -194,6 +194,33 @@ getNewUser : async(...略...) => {
 
 如果有 Dao 的架構的話，可以呼叫 Dao 的 method，如果沒有 Dao 的架構，那 Dao 所做的事，就可以在這裡做。
 
+有 Dao 的話，Dao 只負責存取資料，不放任何規則；service 決定「要查什麼、查到之後怎麼辦」。
+
+```ts
+// UserDao：只負責與資料庫溝通
+class UserDao {
+  async findByEmail(email: string) {
+    return db.users.findOne({ where: { email } });
+  }
+
+  async create(user: { email: string; passwordHash: string }) {
+    return db.users.create(user);
+  }
+}
+
+// UserService：呼叫 Dao，並套用商業規則（例如 email 一律轉小寫）
+class UserService {
+  constructor(private readonly userDao: UserDao) {}
+
+  async existsByEmail(email: string) {
+    const user = await this.userDao.findByEmail(email.toLowerCase());
+    return user !== null;
+  }
+}
+```
+
+沒有 Dao 的話，就把 `db.users.findOne(...)` 直接寫在 service 裡。
+
 ### 略…
 
 ## 這樣做的好處是什麼？
