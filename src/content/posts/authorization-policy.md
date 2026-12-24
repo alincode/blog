@@ -174,7 +174,7 @@ async cancel(orderId: string, operator: Operator) {
 
 前面的退款，這時也改成呼叫 `orderPolicy.refund`。
 
-## 授權和商業規則要分開
+## 補充：授權和商業規則要分開
 
 「客戶只能取消自己的訂單，客服可以取消任何人的」跟**誰**操作有關，是授權，失敗回 `403`。
 
