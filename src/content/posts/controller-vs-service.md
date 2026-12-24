@@ -49,7 +49,7 @@ Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxIiwiZXhwI
 
 ### 授權檢查
 
-認證之後還有授權：「這個人能不能做這件事」。它該放 controller 還是 service，要看你的系統有幾個入口，內容比較多，另外寫在[授權檢查該放 Controller 還是 Service？](/blog/posts/authorization-controller-or-service/)。
+認證之後還有授權：「這個人能不能做這件事」。它該放 controller 還是 service，要看 service 方法有幾個地方呼叫，內容比較多，另外寫在[授權檢查該放 Controller 還是 Service？](/blog/posts/authorization-controller-or-service/)。
 
 ### 決定 HTTP 回應與接 Error
 
@@ -503,7 +503,7 @@ describe("AuthController.register", () => {
 
 - 跟 HTTP 有關的（格式檢查、認證、回應格式與 status code），放 controller。
 - 跟 HTTP 無關的（商業規則、資料庫存取、物件生成），放 service。
-- 授權：原則上只有一個入口放 controller，多個入口放 service。
+- 授權：原則上 service 方法只有一個地方呼叫就放 controller，有多個地方呼叫就放 service。
 
 每個 Pattern 都是前輩為了解決問題而演變出來的，多讀一些，就可以少踩一些雷。多希望我能更早領悟這個道理。
 
