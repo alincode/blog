@@ -1,9 +1,12 @@
 ---
-title: "controller vs service"
+title: "Controller 與 Service 的職責：程式碼該放哪一層？"
 pubDatetime: 2016-03-11T00:00:00+08:00
-description: "不管寫了幾年的 code，總是會不停看到，應該寫在 se"
+description: "說明 controller 與 service 各自的責任：controller 負責格式檢查、權限檢查與 HTTP 回應，service 負責商業規則與資料庫存取，並以註冊與聊天室為例，說明這樣分層對重用與測試的好處。"
 tags:
-  - "pattern"
+  - "後端"
+  - "軟體架構"
+  - "Controller"
+  - "Service"
 ---
 
 不管寫了幾年的 code，總是會不停看到，應該寫在 service 的邏輯放在 controller 中，應該寫在 controller 的 code 寫在 service 中。
@@ -299,12 +302,12 @@ describe("AuthController.register", () => {
 });
 ```
 
-### 換入口不用重寫
+### 換傳輸協定不用重寫
 
-HTTP 只是其中一種入口。以聊天室的 `sendMessage` 為例，HTTP 和 Socket 都可以送訊息，兩邊入口不同，但「存訊息、廣播給房間」是同一件事，由 `chatService` 共用：
+HTTP 只是其中一種傳輸協定。以聊天室的 `sendMessage` 為例，HTTP 和 Socket 都可以送訊息，兩種協定的介面層（HTTP 的 controller、Socket 的 gateway）不同，但「存訊息、廣播給房間」是同一件事，由 `chatService` 共用：
 
 ```ts
-// HTTP 入口：POST /api/rooms/:roomId/messages
+// HTTP controller：POST /api/rooms/:roomId/messages
 async sendMessage(req, res) {
   const { text } = req.body;
   if (typeof text !== "string") return res.status(400).end();
@@ -313,7 +316,7 @@ async sendMessage(req, res) {
   return res.status(201).end();
 }
 
-// Socket 入口：socket.emit("sendMessage", { roomId, text })
+// Socket gateway：socket.emit("sendMessage", { roomId, text })
 async onSendMessage(socket, { roomId, text }) {
   if (typeof text !== "string") return socket.emit("error", "Invalid text");
 
@@ -321,7 +324,7 @@ async onSendMessage(socket, { roomId, text }) {
 }
 ```
 
-兩個入口各自檢查格式、決定怎麼回應（HTTP 回 status code，Socket 發 `error` 事件），`chatService.sendMessage` 完全不用改。
+兩種協定的介面層各自檢查格式、決定怎麼回應（HTTP 回 status code，Socket 發 `error` 事件），`chatService.sendMessage` 完全不用改。
 
 ## 結論
 
