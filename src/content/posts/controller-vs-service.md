@@ -35,7 +35,7 @@ controller 的責任主要包含：做基本格式檢查、決定 HTTP 回應與
 
 格式檢查跟入口有關，email 從 Socket 進來一樣要檢查。有多個入口時，可以把格式規則抽成共用的 schema，各入口自己呼叫。
 
-以下用 [Zod](https://zod.dev/) 示範，HTTP 和 Socket 共用同一份 `registerSchema`（為了聚焦格式檢查，這裡省略接 Error）：
+以下用 [Zod](https://zod.dev/) 示範，HTTP 和 Socket 共用同一份 `registerSchema`，只有失敗時的回應不同：
 
 ```ts
 import { z } from "zod";
@@ -47,28 +47,18 @@ const registerSchema = z.object({
 });
 const INVALID_FORMAT = "Invalid email or password format";
 
-// HTTP controller
-async register(request: any, response: any) {
-  const result = registerSchema.safeParse(request.body);
-  if (!result.success) {
-    return response.status(400).json({ message: INVALID_FORMAT });
-  }
-
-  const { email, password } = result.data;
-  const created = await this.authService.register(email, password);
-  return response.status(201).json({ data: created });
+// HTTP controller：檢查 request.body，失敗回 400
+const result = registerSchema.safeParse(request.body);
+if (!result.success) {
+  return response.status(400).json({ message: INVALID_FORMAT });
 }
 
-// Socket gateway
-async onRegister(socket: any, payload: unknown) {
-  const result = registerSchema.safeParse(payload);
-  if (!result.success) return socket.emit("error", INVALID_FORMAT);
-
-  const { email, password } = result.data;
-  const created = await this.authService.register(email, password);
-  socket.emit("registered", created);
-}
+// Socket gateway：檢查收到的 payload，失敗送出 error 事件
+const result = registerSchema.safeParse(payload);
+if (!result.success) return socket.emit("error", INVALID_FORMAT);
 ```
+
+完整的 controller 寫法，在下面的「範例：註冊（controller）」。
 
 ### 決定 HTTP 回應與接 Error
 
@@ -99,7 +89,7 @@ async getUser(request: any, response: any) {
 
 ```ts
 OrderService.create(request); // (X)
-OrderService.create(request.order); // (O)
+OrderService.create(request.body.order); // (O)
 ```
 
 ### 避免在 controller 實作商業邏輯
@@ -114,19 +104,12 @@ class AuthController {
   constructor(private readonly authService: AuthService) {}
 
   async register(request: any, response: any) {
-    const { email, password } = request.body ?? {};
-
     // 格式檢查（有沒有填、型別、基本格式）
-    if (
-      typeof email !== "string" ||
-      !email.includes("@") ||
-      typeof password !== "string" ||
-      password.length < 8
-    ) {
-      return response
-        .status(400)
-        .json({ message: "Invalid email or password format" });
+    const result = registerSchema.safeParse(request.body);
+    if (!result.success) {
+      return response.status(400).json({ message: INVALID_FORMAT });
     }
+    const { email, password } = result.data;
 
     try {
       // 只傳 email、password，不傳 request
@@ -150,13 +133,13 @@ service 的責任主要包含：商業邏輯、建立物件時套用預設值與
 
 ### 商業邏輯
 
-商業邏輯，指的是「就算沒有這套系統，這家公司本來就要遵守的規則」。滿 1000 元免運、VIP 有折扣、庫存不足不能下單、已出貨的訂單不能取消、訂單成立要寄通知信，這些是公司的商業決定，不是技術決定。
+商業邏輯，指的是「就算沒有這套系統，這家公司本來就要遵守的規則」。滿 1000 元免運、VIP 有折扣、庫存不足不能下單、已出貨的訂單不能取消、訂單成立要通知客戶，這些是公司的商業決定，不是技術決定。
 
 常見的商業邏輯有幾類：
 
 - 計算：運費、折扣、稅金、點數回饋、訂單總額
 - 限制條件：庫存夠不夠、優惠券有沒有過期、每人限用一次
-- 與外部溝通：寄信、推播、呼叫金流或物流平台
+- 後續動作：訂單成立要通知客戶、付款成功才能出貨（怎麼寄信、怎麼呼叫金流，則是技術動作）
 
 最簡單的例子是運費：
 
@@ -481,23 +464,24 @@ function authenticate(request: any, response: any, next: () => void) {
   }
 }
 
+// ---- 格式規則 ----
+// 格式規則只寫一次
+const registerSchema = z.object({
+  email: z.string().includes("@"),
+  password: z.string().min(8),
+});
+const INVALID_FORMAT = "Invalid email or password format";
+
 // ---- controller ----
 class AuthController {
   constructor(private readonly authService: AuthService) {}
 
   async register(request: any, response: any) {
-    const { email, password } = request.body ?? {};
-
-    if (
-      typeof email !== "string" ||
-      !email.includes("@") ||
-      typeof password !== "string" ||
-      password.length < 8
-    ) {
-      return response
-        .status(400)
-        .json({ message: "Invalid email or password format" });
+    const result = registerSchema.safeParse(request.body);
+    if (!result.success) {
+      return response.status(400).json({ message: INVALID_FORMAT });
     }
+    const { email, password } = result.data;
 
     try {
       const created = await this.authService.register(email, password);
@@ -513,29 +497,7 @@ class AuthController {
   }
 }
 
-// ---- 多個入口共用格式規則 ----
-// 格式規則只寫一次
-const registerSchema = z.object({
-  email: z.string().includes("@"),
-  password: z.string().min(8),
-});
-const INVALID_FORMAT = "Invalid email or password format";
-
-class SchemaAuthController {
-  constructor(private readonly authService: AuthService) {}
-
-  async register(request: any, response: any) {
-    const result = registerSchema.safeParse(request.body);
-    if (!result.success) {
-      return response.status(400).json({ message: INVALID_FORMAT });
-    }
-
-    const { email, password } = result.data;
-    const created = await this.authService.register(email, password);
-    return response.status(201).json({ data: created });
-  }
-}
-
+// ---- Socket gateway：共用同一份格式規則 ----
 class AuthGateway {
   constructor(private readonly authService: AuthService) {}
 
@@ -544,8 +506,14 @@ class AuthGateway {
     if (!result.success) return socket.emit("error", INVALID_FORMAT);
 
     const { email, password } = result.data;
-    const created = await this.authService.register(email, password);
-    socket.emit("registered", created);
+    try {
+      const created = await this.authService.register(email, password);
+      socket.emit("registered", created);
+    } catch (error: any) {
+      // 只回已知的錯誤，其他（例如資料庫錯誤）不外洩
+      const isKnown = error?.message === "EMAIL_ALREADY_REGISTERED";
+      socket.emit("error", isKnown ? error.message : "Internal server error");
+    }
   }
 }
 
@@ -606,17 +574,6 @@ describe("AuthController.register", () => {
 describe("共用 registerSchema", () => {
   const invalid = { email: "not-an-email", password: "12345678" };
 
-  it("HTTP 格式錯誤時回 400", async () => {
-    const authService = { register: vi.fn() };
-    const controller = new SchemaAuthController(authService as any);
-    const response = createMockResponse();
-
-    await controller.register({ body: invalid }, response);
-
-    expect(response.status).toHaveBeenCalledWith(400);
-    expect(authService.register).not.toHaveBeenCalled();
-  });
-
   it("Socket 格式錯誤時送出 error", async () => {
     const authService = { register: vi.fn() };
     const gateway = new AuthGateway(authService as any);
@@ -632,7 +589,7 @@ describe("共用 registerSchema", () => {
     const authService = { register: vi.fn().mockResolvedValue({ id: "1" }) };
     const valid = { email: "b@example.com", password: "12345678" };
 
-    await new SchemaAuthController(authService as any).register(
+    await new AuthController(authService as any).register(
       { body: valid },
       createMockResponse()
     );
