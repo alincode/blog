@@ -21,6 +21,31 @@ tags:
 
 規則抽成 policy 之後，還是要有人呼叫它，呼叫的人一樣是 controller 或 service。
 
+## 哪些規則用得上 policy？
+
+先看一種常見的分法：**檢查的時候要不要先查資料**。
+
+**粗粒度：只看角色就能決定。** 例如「所有訂單列表只有客服能看」，不用查任何一筆訂單，請求一進來就能擋掉：
+
+```ts
+// GET /api/orders
+if (request.user.role !== "staff") {
+  return response.status(403).json({ message: "Forbidden" });
+}
+```
+
+**細粒度：要看是哪一筆資料才能決定。** 例如「客戶只能看自己的訂單」，同樣是客戶，看 123 號可以、看 456 號不行。得先把訂單查出來，看它是誰的：
+
+```ts
+// GET /api/orders/:orderId
+const order = await this.orderDao.findById(orderId);
+
+const isOwner = order.userId === currentUser.id;
+if (currentUser.role !== "staff" && !isOwner) throw new Error("FORBIDDEN");
+```
+
+粗粒度的規則一個 `if` 就夠了。需要 policy 的多半是細粒度規則，因為它要拿著「哪一筆資料」來判斷。可以參考 [Spring Security 對 request 層與 method 層的比較](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html)。
+
 ## 分三級
 
 | 情況                               | 做法             |

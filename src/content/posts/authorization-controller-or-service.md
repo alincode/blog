@@ -170,31 +170,6 @@ async onGetOrder(socket, { orderId }) {
 
 優點是規則只有一個地方，不會因為少寫某個入口的檢查，而被繞過。缺點則是呼叫 `orderService.getOrder` 的時候，每次都要多帶 user 參數。早該被拒絕的請求，要走到 service 才擋下來。
 
-## 補充：另一種常見的切法
-
-上面是用「有幾個入口」決定放哪裡。另一種常見的切法，是看**檢查的時候要不要先查資料**。
-
-**粗粒度：只看角色就能決定。** 例如「所有訂單列表只有客服能看」，不用查任何一筆訂單，請求一進來就能擋掉：
-
-```ts
-// GET /api/orders
-if (request.user.role !== "staff") {
-  return response.status(403).json({ message: "Forbidden" });
-}
-```
-
-**細粒度：要看是哪一筆資料才能決定。** 例如「客戶只能看自己的訂單」，同樣是客戶，看 123 號可以、看 456 號不行。得先把訂單查出來，看它是誰的：
-
-```ts
-// GET /api/orders/:orderId
-const order = await this.orderDao.findById(orderId);
-
-const isOwner = order.userId === currentUser.id;
-if (currentUser.role !== "staff" && !isOwner) throw new Error("FORBIDDEN");
-```
-
-這種切法會把粗粒度放在入口（controller 或 middleware），細粒度放在查得到資料的地方（service）。可以參考 [Spring Security 對 request 層與 method 層的比較](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html)。
-
 ## 完整可執行範例
 
 上面的範例是片段。下面這個檔案包含兩種情境的授權和測試，資料庫和外部套件用假的代替，可以直接執行。需要 Node.js 22.12 以上：
