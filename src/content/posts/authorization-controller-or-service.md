@@ -172,12 +172,28 @@ async onGetOrder(socket, { orderId }) {
 
 ## 補充：另一種常見的切法
 
-很多框架是用「判斷時需不需要知道是哪一筆資料」來切：
+上面是用「有幾個入口」決定放哪裡。另一種常見的切法，是看**檢查的時候要不要先查資料**。
 
-- **粗粒度**：這個角色能不能呼叫這支 API，在入口擋。
-- **細粒度**：這個人能不能動這一筆資料，靠近資料的地方擋。
+**粗粒度：只看角色就能決定。** 例如「所有訂單列表只有客服能看」，不用查任何一筆訂單，請求一進來就能擋掉：
 
-可以參考 [Spring Security 對 request 層與 method 層的比較](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html)。
+```ts
+// GET /api/orders
+if (request.user.role !== "staff") {
+  return response.status(403).json({ message: "Forbidden" });
+}
+```
+
+**細粒度：要看是哪一筆資料才能決定。** 例如「客戶只能看自己的訂單」，同樣是客戶，看 123 號可以、看 456 號不行。得先把訂單查出來，看它是誰的：
+
+```ts
+// GET /api/orders/:orderId
+const order = await this.orderDao.findById(orderId);
+
+const isOwner = order.userId === currentUser.id;
+if (currentUser.role !== "staff" && !isOwner) throw new Error("FORBIDDEN");
+```
+
+這種切法會把粗粒度放在入口（controller 或 middleware），細粒度放在查得到資料的地方（service）。可以參考 [Spring Security 對 request 層與 method 層的比較](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html)。
 
 ## 完整可執行範例
 
