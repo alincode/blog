@@ -186,6 +186,30 @@ async cancel(orderId: string, currentUser: User) {
 
 「已出貨的訂單不能取消」跟誰操作無關，客服也不能取消，是商業規則，留在 service，通常回 `409`。這種不要放進 policy。
 
+## 結論
+
+抽成 policy 是很乾淨的寫法，但規則簡單時，就是過度拆解了。我傾向規則複雜，或同一資源的動作很多時，才採用。
+
+切分本身也有代價。像上面的 `cancel`，要跳 service、policy、`authorize` 三個檔案才看得完條件，很容易漏看其中一層，所以測試涵蓋範圍一定要足。特別是「不該通過」的情況：
+
+```ts
+it("客戶不能取消別人的訂單", async () => {
+  const currentUser = { id: "9", role: "customer" as const };
+
+  await expect(orderService.cancel("order-1", currentUser)).rejects.toThrow(
+    "FORBIDDEN"
+  );
+});
+```
+
+拆分目的是讓程式碼好讀、好改、好維護。如果規則很簡單還硬拆，就是切得太碎，認知負擔反而增加。拆分的邊界應該基於『高內聚』與『語意完整性』，而不是為了拆而拆。
+
+## 參考資料
+
+- [Laravel：Authorization（Policies）](https://laravel.com/docs/authorization)
+- [ASP.NET Core：Policy-based authorization](https://learn.microsoft.com/en-us/aspnet/core/security/authorization/policies)
+- [NestJS：Authorization](https://docs.nestjs.com/security/authorization)
+
 ## 完整可執行範例
 
 上面的範例是片段。下面這個檔案包含 policy、authorize、service 和測試，資料庫和外部套件用假的代替，可以直接執行。需要 Node.js 22.12 以上：
@@ -364,27 +388,3 @@ describe("商業規則", () => {
 ```
 
 </details>
-
-## 結論
-
-抽成 policy 是很乾淨的寫法，但規則簡單時，就是過度拆解了。我傾向規則複雜，或同一資源的動作很多時，才採用。
-
-切分本身也有代價。像上面的 `cancel`，要跳 service、policy、`authorize` 三個檔案才看得完條件，很容易漏看其中一層，所以測試涵蓋範圍一定要足。特別是「不該通過」的情況：
-
-```ts
-it("客戶不能取消別人的訂單", async () => {
-  const currentUser = { id: "9", role: "customer" as const };
-
-  await expect(orderService.cancel("order-1", currentUser)).rejects.toThrow(
-    "FORBIDDEN"
-  );
-});
-```
-
-拆分目的是讓程式碼好讀、好改、好維護。如果規則很簡單還硬拆，就是切得太碎，認知負擔反而增加。拆分的邊界應該基於『高內聚』與『語意完整性』，而不是為了拆而拆。
-
-## 參考資料
-
-- [Laravel：Authorization（Policies）](https://laravel.com/docs/authorization)
-- [ASP.NET Core：Policy-based authorization](https://learn.microsoft.com/en-us/aspnet/core/security/authorization/policies)
-- [NestJS：Authorization](https://docs.nestjs.com/security/authorization)
