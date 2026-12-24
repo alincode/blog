@@ -179,8 +179,6 @@ async onGetOrder(socket, { orderId }) {
 
 可以參考 [Spring Security 對 request 層與 method 層的比較](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html)。
 
-另外，只比對 token 裡的 id 和 URL 的 id 是不夠的。像「客戶只能查自己的訂單」這種情況，URL 上只有訂單編號，得查出訂單是誰的才能判斷，可以參考 [OWASP 對物件層級授權的說明](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/)。
-
 ## 完整可執行範例
 
 上面的範例是片段。下面這個檔案包含兩種情境的授權和測試，資料庫和外部套件用假的代替，可以直接執行。需要 Node.js 22.12 以上：
