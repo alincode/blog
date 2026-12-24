@@ -1,6 +1,6 @@
 ---
 title: "授權檢查該放 Controller 還是 Service？"
-pubDatetime: 2026-12-24T20:00:00+08:00
+pubDatetime: 2026-12-23T20:00:00+08:00
 description: "分清楚認證與授權，再依 service 方法有幾個地方呼叫，決定授權檢查的位置：只有一個地方呼叫就放 controller，有多個地方呼叫就放 service。"
 tags:
   - "軟體架構"
