@@ -168,29 +168,6 @@ async onGetOrder(socket, { orderId }) {
 }
 ```
 
-以聊天室送訊息為例，兩個入口各自認證（寫法見[上面的範例](#什麼是認證)），授權則由 service 共用：
-
-```ts
-// chatService
-async sendMessage(roomId: string, userId: string, text: string) {
-  const isMember = await this.roomDao.isMember(roomId, userId);
-  if (!isMember) throw new Error("FORBIDDEN");
-  // 存訊息、廣播給房間
-}
-```
-
-```ts
-// HTTP controller
-await chatService.sendMessage(
-  request.params.roomId,
-  request.user.id,
-  request.body.text
-);
-
-// Socket gateway
-await chatService.sendMessage(roomId, socket.data.user.id, text);
-```
-
 - 優點：
   - 規則只有一個地方，不會因為少寫某個入口而被繞過
   - 可以直接對 service 做單元測試
@@ -358,20 +335,6 @@ function authenticateSocket(socket: any, next: (error?: Error) => void) {
   }
 }
 
-class ChatService {
-  constructor(
-    private readonly roomDao: {
-      isMember(roomId: string, userId: string): Promise<boolean>;
-    }
-  ) {}
-
-  async sendMessage(roomId: string, userId: string, text: string) {
-    const isMember = await this.roomDao.isMember(roomId, userId);
-    if (!isMember) throw new Error("FORBIDDEN");
-    return { roomId, userId, text };
-  }
-}
-
 // ---- 測試 ----
 const createMockResponse = () => {
   const response: any = {};
@@ -425,34 +388,30 @@ describe.each([
   });
 });
 
-describe("情境二：兩個入口共用 service 的授權", () => {
-  const chatService = new ChatService({
-    isMember: async (_roomId, userId) => userId === "1",
-  });
+describe("認證：兩個入口各自處理", () => {
+  const orderService = new OrderServiceWithAuth(dao);
 
-  it("HTTP：token 正確才會進到 service", async () => {
+  it("HTTP：token 正確才會進到下一步", () => {
     const request: any = { headers: { authorization: "Bearer may-token" } };
     const next = vi.fn();
     authenticate(request, createMockResponse(), next);
     expect(next).toHaveBeenCalled();
-    await expect(
-      chatService.sendMessage("room", request.user.id, "hi")
-    ).resolves.toMatchObject({ text: "hi" });
+    expect(request.user.id).toBe("1");
 
     const response = createMockResponse();
     authenticate({ headers: {} }, response, vi.fn());
     expect(response.status).toHaveBeenCalledWith(401);
   });
 
-  it("Socket：不是房間成員一樣會被擋", async () => {
+  it("Socket：認證通過後，授權一樣在 service 擋", async () => {
     const socket: any = {
-      handshake: { auth: { token: "staff-token" } },
+      handshake: { auth: { token: "may-token" } },
       data: {},
     };
     authenticateSocket(socket, vi.fn());
-    await expect(
-      chatService.sendMessage("room", socket.data.user.id, "hi")
-    ).rejects.toThrow("FORBIDDEN");
+    await expect(orderService.getOrder("b", socket.data.user)).rejects.toThrow(
+      "FORBIDDEN"
+    );
   });
 });
 ```
