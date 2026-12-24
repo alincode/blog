@@ -503,8 +503,8 @@ describe("AuthController.register", () => {
 
 判斷程式該放哪裡，我現在會問自己：
 
-- 跟 HTTP 有關的（格式檢查、認證、回應格式與 status code），放 controller。
-- 跟 HTTP 無關的（商業規則、資料庫存取、物件生成），放 service。
+- 跟入口有關的（格式檢查、認證、回應格式與 status code），放 controller。
+- 跟入口無關的（商業規則、資料庫存取、物件生成），放 service。
 - 授權：原則上 service 方法只有一個地方呼叫就放 controller，有多個地方呼叫就放 service。
 
 每個 Pattern 都是前輩為了解決問題而演變出來的，多讀一些，就可以少踩一些雷。多希望我能更早領悟這個道理。
