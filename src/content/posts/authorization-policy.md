@@ -12,8 +12,6 @@ tags:
 2. [授權檢查該放 Controller 還是 Service？](/blog/posts/authorization-controller-or-service/)
 3. 授權規則變多時，什麼時候該抽成 Policy？（本篇）
 
-## policy 不是第三個檢查位置
-
 我原本以為可以分成三種情境：放 controller、放 service、抽成 policy。後來才想通，這是兩個不同的問題：
 
 - **在哪裡檢查**：controller 還是 service，看有幾個入口。
