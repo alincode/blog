@@ -60,20 +60,17 @@ io.use((socket, next) => {
 
 那真的會讓人猶豫的常見的例子，則是：
 
-- **API 存取檢查**：這個 API 能被誰呼叫。例如 `GET /api/orders/{orderId}` 只能查自己的訂單。
+- **API 存取檢查**：這個 API 能被誰呼叫。例如 `GET /api/orders/{orderId}`，客戶只能查自己的訂單，客服可以查任何人的。
 - **業務授權**：這個人能不能做這項業務動作。例如客戶只能取消自己的訂單，客服可以取消任何人的。
 
-這兩個例子都要先查出訂單是誰的，卻是兩套不同的檢查規則，那該在 controller 檢查，還是交給 service？這就是讓人猶豫的地方。
+這兩個例子都要先查出訂單是誰的，規則看起來一樣，一個卻是 API 存取檢查，一個是業務授權，那該在 controller 檢查，還是交給 service？這就是讓人猶豫的地方。
 
 ```ts
-// 查訂單：只有本人
-const canView = order.userId === user.id;
-
-// 取消訂單：本人或客服
-const canCancel = user.role === "staff" || order.userId === user.id;
+// 查訂單、取消訂單：本人或客服
+const isOwnerOrStaff = user.role === "staff" || order.userId === user.id;
 ```
 
-同樣的兩套規則，兩種寫法比較一下。
+同樣的規則，兩種寫法比較一下。
 
 ### 寫在 controller
 
@@ -85,7 +82,8 @@ async getOrder(request, response) {
   const order = await this.orderService.getById(request.params.orderId);
   if (!order) return response.status(404).json({ message: "Order not found" });
 
-  if (order.userId !== request.user.id) {
+  const isOwner = order.userId === request.user.id;
+  if (request.user.role !== "staff" && !isOwner) {
     return response.status(403).json({ message: "Forbidden" });
   }
 
@@ -128,7 +126,8 @@ await this.orderService.cancelOrder(orderId, request.user);
 async getOrder(orderId: string, currentUser: User) {
   const order = await this.orderDao.findById(orderId);
   if (!order) throw new Error("ORDER_NOT_FOUND");
-  if (order.userId !== currentUser.id) throw new Error("FORBIDDEN");
+  const isOwner = order.userId === currentUser.id;
+  if (currentUser.role !== "staff" && !isOwner) throw new Error("FORBIDDEN");
   return order;
 }
 
@@ -246,7 +245,8 @@ class OrderController {
       return response.status(404).json({ message: "Order not found" });
     }
 
-    if (order.userId !== request.user.id) {
+    const isOwner = order.userId === request.user.id;
+    if (request.user.role !== "staff" && !isOwner) {
       return response.status(403).json({ message: "Forbidden" });
     }
 
@@ -293,7 +293,7 @@ class OrderService {
   }
 }
 
-// ---- 同樣的兩套規則，改放在 service ----
+// ---- 同樣的規則，改放在 service ----
 class OrderServiceWithAuth {
   constructor(
     private readonly orderDao: {
@@ -304,7 +304,8 @@ class OrderServiceWithAuth {
   async getOrder(orderId: string, currentUser: User) {
     const order = await this.orderDao.findById(orderId);
     if (!order) throw new Error("ORDER_NOT_FOUND");
-    if (order.userId !== currentUser.id) throw new Error("FORBIDDEN");
+    const isOwner = order.userId === currentUser.id;
+    if (currentUser.role !== "staff" && !isOwner) throw new Error("FORBIDDEN");
     return order;
   }
 
@@ -379,7 +380,7 @@ describe("情境一：授權放 controller", () => {
     params: { orderId },
   });
 
-  it("只能查自己的訂單", async () => {
+  it("客戶只能查自己的訂單，客服可以查任何人的", async () => {
     const controller = new OrderController(createOrderService());
 
     const own = createMockResponse();
@@ -389,6 +390,10 @@ describe("情境一：授權放 controller", () => {
     const others = createMockResponse();
     await controller.getOrder(call(tokens["may-token"], "b"), others);
     expect(others.status).toHaveBeenCalledWith(403);
+
+    const staff = createMockResponse();
+    await controller.getOrder(call(tokens["staff-token"], "b"), staff);
+    expect(staff.status).toHaveBeenCalledWith(200);
   });
 
   it("客戶只能取消自己的訂單，客服可以取消任何人的", async () => {
@@ -427,13 +432,13 @@ describe("授權放 service", () => {
   });
   const stranger: User = { id: "9", role: "customer" };
 
-  it("查訂單只有本人，取消訂單本人或客服", async () => {
+  it("查訂單和取消訂單，都是本人或客服", async () => {
     await expect(orderService.getOrder("a", stranger)).rejects.toThrow(
       "FORBIDDEN"
     );
     await expect(
       orderService.getOrder("a", tokens["staff-token"])
-    ).rejects.toThrow("FORBIDDEN");
+    ).resolves.toMatchObject({ id: "a" });
     await expect(orderService.cancelOrder("a", stranger)).rejects.toThrow(
       "FORBIDDEN"
     );
