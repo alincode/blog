@@ -2,7 +2,7 @@
 
 ## 專案基本資料
 
-- AstroPaper 7.x、Astro 7、pnpm
+- AstroPaper、Astro、pnpm
 - 語言 zh-TW、時區 Asia/Taipei
 - push 到 `master` 會自動部署
 
@@ -16,9 +16,15 @@
 - 內容、Header、Footer 寬度為 6xl
 - 程式碼區塊與表格的字級不動
 
-## 改動原則
+## 驗證指令
 
-- AstroPaper 範本除必要設定外維持原樣，其餘留給作者自己微調
+送出前跑：
+
+```sh
+pnpm lint
+pnpm format:check
+pnpm build
+```
 
 ## PR 慣例
 
